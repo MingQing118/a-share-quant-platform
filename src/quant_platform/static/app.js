@@ -6,6 +6,9 @@ const state = {
   symbolAnalysis: null,
   symbolPeriod: "daily",
   homeChartMode: "minute",
+  autoRefreshTimer: null,
+  isAutoRefreshing: false,
+  lastHomeQuery: null,
   hotRows: [],
   holdings: [],
 };
@@ -17,6 +20,7 @@ document.addEventListener("DOMContentLoaded", () => {
   bindTabs();
   bindActions();
   refreshAll();
+  startAutoRefresh();
   if (window.lucide) {
     window.lucide.createIcons();
   }
@@ -179,22 +183,57 @@ async function analyzeSymbol() {
   toast(`${data.symbol} 分析完成`);
 }
 
-async function analyzeHomeSymbol() {
-  const raw = $("#homeSymbolInput").value.trim();
+async function analyzeHomeSymbol(options = {}) {
+  const raw = options.symbol || $("#homeSymbolInput").value.trim();
+  const silent = Boolean(options.silent);
+  const auto = Boolean(options.auto);
   if (!raw) {
-    toast("请输入股票或 ETF 代码");
+    if (!silent) toast("请输入股票或 ETF 代码");
     return;
   }
-  const cash = Number($("#homeCashInput").value || 15000);
-  const strategy = $("#homeStrategySelect").value || "balanced";
-  const runBacktest = $("#homeRunBacktest").checked;
-  toast(`正在分析 ${raw}`);
-  const data = await api(`/api/symbol/${encodeURIComponent(raw)}/analysis?initial_cash=${cash}&strategy=${strategy}&run_backtest=${runBacktest}`);
+  const cash = Number(options.cash || $("#homeCashInput").value || 15000);
+  const strategy = options.strategy || $("#homeStrategySelect").value || "balanced";
+  const runBacktest = options.runBacktest ?? $("#homeRunBacktest").checked;
+  if (!silent) toast(`正在分析 ${raw}`);
+  const params = new URLSearchParams({
+    initial_cash: String(cash),
+    strategy,
+    run_backtest: String(auto ? false : runBacktest),
+  });
+  const data = await api(`/api/symbol/${encodeURIComponent(raw)}/analysis?${params.toString()}`);
+  if (auto && state.symbolAnalysis?.data_freshness?.realtime && !data.data_freshness?.realtime) {
+    const previousFreshness = state.symbolAnalysis.data_freshness || {};
+    const stamp = previousFreshness.time
+      ? `${previousFreshness.date} ${previousFreshness.time}`
+      : (previousFreshness.date || "--");
+    $("#homeDataFreshness").textContent = `数据：实时源暂断，保留 ${stamp}`;
+    return;
+  }
   state.symbolAnalysis = data;
+  state.lastHomeQuery = { symbol: data.symbol, cash, strategy, runBacktest };
   $("#symbolInput").value = data.symbol;
-  renderHomeResult(data);
+  renderHomeResult(data, { preserveChartMode: auto });
   renderSymbolAnalysis();
-  toast(`${data.symbol} 分析完成`);
+  if (!silent) {
+    toast(`${data.symbol} 分析完成`);
+  }
+}
+
+function startAutoRefresh() {
+  if (state.autoRefreshTimer) {
+    window.clearInterval(state.autoRefreshTimer);
+  }
+  state.autoRefreshTimer = window.setInterval(async () => {
+    if (state.isAutoRefreshing || !state.lastHomeQuery?.symbol) return;
+    state.isAutoRefreshing = true;
+    try {
+      await analyzeHomeSymbol({ ...state.lastHomeQuery, silent: true, auto: true });
+    } catch (error) {
+      console.warn("自动刷新失败", error);
+    } finally {
+      state.isAutoRefreshing = false;
+    }
+  }, 60_000);
 }
 
 async function api(url, options = {}) {
@@ -307,7 +346,7 @@ function renderHotRows() {
   });
 }
 
-function renderHomeResult(data) {
+function renderHomeResult(data, options = {}) {
   $("#homeResult").classList.remove("hidden");
   const signal = data.signal || {};
   const stats = data.stats || {};
@@ -336,8 +375,12 @@ function renderHomeResult(data) {
   ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
   $("#homeMainForce").textContent = `主力推断：${data.main_force?.label || "--"} ${data.main_force?.score ?? ""}`;
   $("#homePolicySummary").textContent = `政策/新闻：${data.policy_summary?.sentiment || "中性"}`;
-  state.homeChartMode = "minute";
-  $$(".market-tab").forEach((item) => item.classList.toggle("active", item.dataset.homeChart === "minute"));
+  const freshness = data.data_freshness || {};
+  const stamp = freshness.time ? `${freshness.date} ${freshness.time}` : (freshness.date || "--");
+  const freshnessLabel = freshness.realtime ? (freshness.estimated ? "实时估算" : "实时") : "估算/缓存";
+  $("#homeDataFreshness").textContent = `数据：${freshnessLabel} ${stamp}`;
+  state.homeChartMode = options.preserveChartMode ? (state.homeChartMode || "minute") : "minute";
+  $$(".market-tab").forEach((item) => item.classList.toggle("active", item.dataset.homeChart === state.homeChartMode));
   renderHomeTerminalView();
 }
 

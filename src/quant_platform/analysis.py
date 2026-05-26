@@ -5,11 +5,12 @@ from datetime import date, timedelta
 from typing import Any
 
 import pandas as pd
+import requests
 
 from .backtest import buy_position, calculate_metrics, history_until, mark_to_market, sell_position
 from .ai_clients import local_policy_summary
 from .config import DEFAULT_SETTINGS, DEFAULT_UNIVERSE, UniverseItem
-from .data_provider import DataProvider
+from .data_provider import DataProvider, call_akshare
 from .strategy import add_indicators, market_regime, score_symbol
 
 
@@ -56,21 +57,23 @@ def analyze_symbol(
     if history.empty:
         raise ValueError(f"没有获取到 {symbol} 的有效历史数据")
 
-    benchmark = provider.get_daily_history("510300", "etf", start_date, end_date, force=False)
-    market = market_regime(benchmark if not benchmark.empty else history)
-    signal = score_symbol(item, history, market, settings)
-    daily_chart = chart_payload(history)
-    weekly_chart = chart_payload(resample_ohlcv(history, "W-FRI"))
-    monthly_chart = chart_payload(resample_ohlcv(history, "ME"))
     intraday = fetch_intraday(symbol, asset_type, history)
+    analysis_history = merge_intraday_into_history(history, intraday)
+    benchmark = provider.get_daily_history("510300", "etf", start_date, end_date, force=False)
+    market = market_regime(benchmark if not benchmark.empty else analysis_history)
+    signal = score_symbol(item, analysis_history, market, settings)
+    daily_chart = chart_payload(analysis_history)
+    weekly_chart = chart_payload(resample_ohlcv(analysis_history, "W-FRI"))
+    monthly_chart = chart_payload(resample_ohlcv(analysis_history, "ME"))
     backtest = (
         run_symbol_backtest(provider, item, settings, start_date, end_date)
         if run_backtest_enabled
         else {"available": False, "reason": "本次分析未启用回测"}
     )
-    public_info = fetch_public_market_info(symbol, asset_type, history)
+    public_info = fetch_public_market_info(symbol, asset_type, analysis_history)
     policy_summary = local_policy_summary(public_info["news"].get("rows", []))
     latest = daily_chart[-1] if daily_chart else {}
+    data_freshness = build_data_freshness(intraday, latest)
 
     return {
         "symbol": symbol,
@@ -78,10 +81,11 @@ def analyze_symbol(
         "asset_type": asset_type,
         "settings": settings,
         "latest": latest,
+        "data_freshness": data_freshness,
         "market": market,
         "signal": signal,
         "advice": build_advice(signal, market, backtest),
-        "stats": symbol_stats(history),
+        "stats": symbol_stats(analysis_history),
         "backtest": backtest,
         "chart": daily_chart,
         "charts": {
@@ -95,7 +99,7 @@ def analyze_symbol(
         "chips": public_info["chips"],
         "news": public_info["news"],
         "policy_summary": policy_summary,
-        "main_force": infer_main_force(signal, public_info["capital"], public_info["chips"], history),
+        "main_force": infer_main_force(signal, public_info["capital"], public_info["chips"], analysis_history),
     }
 
 
@@ -182,30 +186,218 @@ def fetch_intraday(symbol: str, asset_type: str, history: pd.DataFrame) -> dict[
     rows: list[dict[str, Any]] = []
     error = ""
     source = "东方财富1分钟分时"
+    quote: dict[str, Any] = {}
     try:
         import akshare as ak
 
         if asset_type == "etf":
-            raw = ak.fund_etf_hist_min_em(symbol=symbol, period="1", adjust="")
+            raw = call_akshare(ak.fund_etf_hist_min_em, symbol=symbol, period="1", adjust="")
         else:
-            raw = ak.stock_zh_a_hist_min_em(symbol=symbol, period="1", adjust="")
+            raw = call_akshare(ak.stock_zh_a_hist_min_em, symbol=symbol, period="1", adjust="")
         rows = normalize_intraday_records(raw)
     except Exception as exc:
         error = str(exc)[:220]
 
+    if not rows:
+        quote = fetch_realtime_quote(symbol)
+        if quote:
+            rows = estimate_intraday_from_quote(history, quote)
+            source = "新浪实时行情估算分时"
     if not rows:
         rows = estimate_intraday_from_daily(history)
         source = "本地日K估算分时"
 
     latest_date = rows[-1]["date"] if rows else ""
     latest_rows = [row for row in rows if row["date"] == latest_date]
+    realtime = source.startswith(("东方财富", "新浪", "腾讯"))
     return {
         "available": bool(rows) and source.startswith("东方财富"),
+        "realtime": bool(rows) and realtime,
+        "estimated": bool(rows) and "估算" in source,
         "source": source,
         "error": error,
+        "quote": quote,
         "latest": latest_rows[-260:],
         "five_day": rows[-1300:],
     }
+
+
+def merge_intraday_into_history(history: pd.DataFrame, intraday: dict[str, Any]) -> pd.DataFrame:
+    if history.empty or not intraday.get("realtime"):
+        return history
+    latest_rows = intraday.get("latest") or []
+    bar = intraday_daily_bar(latest_rows, history)
+    if not bar:
+        return history
+    df = history.copy()
+    last_date = str(df.iloc[-1]["date"])
+    if bar["date"] < last_date:
+        return df
+    if bar["date"] == last_date:
+        df = df[df["date"] != bar["date"]]
+    return pd.concat([df, pd.DataFrame([bar])], ignore_index=True)
+
+
+def intraday_daily_bar(rows: list[dict[str, Any]], history: pd.DataFrame) -> dict[str, Any] | None:
+    valid = [row for row in rows if to_float(row.get("close")) is not None]
+    if not valid:
+        return None
+    date_text = str(valid[-1].get("date") or "")
+    previous_close = None
+    if not history.empty:
+        if str(history.iloc[-1]["date"]) == date_text and len(history) > 1:
+            previous_close = to_float(history.iloc[-2].get("close"))
+        else:
+            previous_close = to_float(history.iloc[-1].get("close"))
+    open_ = to_float(valid[0].get("open")) or to_float(valid[0].get("close"))
+    close = to_float(valid[-1].get("close"))
+    highs = [to_float(row.get("high")) or to_float(row.get("close")) for row in valid]
+    lows = [to_float(row.get("low")) or to_float(row.get("close")) for row in valid]
+    volume = sum(to_float(row.get("volume")) or 0 for row in valid)
+    amount = sum(to_float(row.get("amount")) or 0 for row in valid)
+    pct_change = ((close / previous_close - 1) * 100) if previous_close else 0
+    return {
+        "date": date_text,
+        "open": safe_round(open_),
+        "high": safe_round(max(value for value in highs if value is not None)),
+        "low": safe_round(min(value for value in lows if value is not None)),
+        "close": safe_round(close),
+        "volume": safe_round(volume, 0),
+        "amount": safe_round(amount, 0),
+        "pct_change": safe_round(pct_change, 3),
+        "turnover": None,
+    }
+
+
+def build_data_freshness(intraday: dict[str, Any], latest: dict[str, Any]) -> dict[str, Any]:
+    rows = intraday.get("latest") or []
+    last_row = rows[-1] if rows else {}
+    realtime = bool(intraday.get("realtime"))
+    estimated = bool(intraday.get("estimated"))
+    date_text = last_row.get("date") or latest.get("date") or ""
+    time_text = last_row.get("time") or ""
+    source = intraday.get("source") or "日线数据"
+    return {
+        "realtime": realtime,
+        "estimated": estimated,
+        "source": source,
+        "date": date_text,
+        "time": time_text,
+        "datetime": last_row.get("datetime") or f"{date_text} {time_text}".strip(),
+        "message": "实时分钟数据" if realtime and not estimated else "实时行情估算分时" if realtime else "非实时估算/日线缓存",
+        "error": intraday.get("error", ""),
+    }
+
+
+def fetch_realtime_quote(symbol: str) -> dict[str, Any]:
+    prefix = "sh" if symbol.startswith(("5", "6", "9")) else "sz"
+    session = requests.Session()
+    session.trust_env = False
+    try:
+        response = session.get(
+            f"https://hq.sinajs.cn/list={prefix}{symbol}",
+            timeout=8,
+            headers={"Referer": "https://finance.sina.com.cn", "User-Agent": "Mozilla/5.0"},
+        )
+        text = response.text
+        if '="' not in text:
+            return {}
+        payload = text.split('="', 1)[1].rsplit('";', 1)[0]
+        values = payload.split(",")
+        if len(values) < 32:
+            return {}
+        price = to_float(values[3])
+        if price is None or price <= 0:
+            return {}
+        date_text = values[30]
+        time_text = values[31][:5]
+        return {
+            "source": "新浪实时行情",
+            "name": values[0],
+            "date": date_text,
+            "time": time_text,
+            "datetime": f"{date_text} {time_text}",
+            "open": to_float(values[1]),
+            "previous_close": to_float(values[2]),
+            "price": price,
+            "high": to_float(values[4]),
+            "low": to_float(values[5]),
+            "bid": to_float(values[6]),
+            "ask": to_float(values[7]),
+            "volume": to_float(values[8]),
+            "amount": to_float(values[9]),
+            "levels": sina_levels(values),
+        }
+    except Exception:
+        return {}
+
+
+def sina_levels(values: list[str]) -> list[dict[str, Any]]:
+    levels: list[dict[str, Any]] = []
+    buy_start = 10
+    sell_start = 20
+    for index in range(5, 0, -1):
+        offset = sell_start + (index - 1) * 2
+        levels.append({"item": f"卖{index}", "value": to_float(values[offset + 1]), "volume": to_float(values[offset])})
+    for index in range(1, 6):
+        offset = buy_start + (index - 1) * 2
+        levels.append({"item": f"买{index}", "value": to_float(values[offset + 1]), "volume": to_float(values[offset])})
+    return levels
+
+
+def estimate_intraday_from_quote(history: pd.DataFrame, quote: dict[str, Any]) -> list[dict[str, Any]]:
+    if not quote:
+        return []
+    trading_times = a_share_trading_times()
+    quote_time = str(quote.get("time") or "15:00")
+    current_index = max((index for index, value in enumerate(trading_times) if value <= quote_time), default=0)
+    times = trading_times[: current_index + 1]
+    if not times:
+        return []
+    total = max(1, len(times))
+    open_ = to_float(quote.get("open")) or to_float(quote.get("previous_close")) or to_float(quote.get("price"))
+    close = to_float(quote.get("price"))
+    high = max(value for value in [to_float(quote.get("high")), open_, close] if value is not None)
+    low = min(value for value in [to_float(quote.get("low")), open_, close] if value is not None)
+    volume_total = to_float(quote.get("volume")) or 0
+    amount_total = to_float(quote.get("amount")) or 0
+    date_text = str(quote.get("date") or date.today().strftime("%Y-%m-%d"))
+    rows = []
+    cumulative_price = 0.0
+    for index, time_text in enumerate(times):
+        t = index / max(1, total - 1)
+        trend = open_ + (close - open_) * t
+        wave = math.sin(math.pi * t) * (high + low - open_ - close) * 0.10
+        pulse = math.sin(2 * math.pi * t) * (high - low) * 0.06
+        price = min(max(trend + wave + pulse, low), high)
+        if index == 0:
+            price = open_
+        elif index == total - 1:
+            price = close
+        cumulative_price += price
+        rows.append(
+            {
+                "datetime": f"{date_text} {time_text}",
+                "date": date_text,
+                "time": time_text,
+                "open": safe_round(price),
+                "close": safe_round(price),
+                "high": safe_round(price),
+                "low": safe_round(price),
+                "volume": safe_round(volume_total / total, 0),
+                "amount": safe_round(amount_total / total, 0),
+                "avg": safe_round(cumulative_price / (index + 1)),
+            }
+        )
+    return rows
+
+
+def a_share_trading_times() -> list[str]:
+    trading_times = []
+    for hour, minute_start, minute_end in [(9, 30, 59), (10, 0, 59), (11, 0, 30), (13, 0, 59), (14, 0, 59), (15, 0, 0)]:
+        for minute in range(minute_start, minute_end + 1):
+            trading_times.append(f"{hour:02d}:{minute:02d}")
+    return trading_times
 
 
 def normalize_intraday_records(df: pd.DataFrame) -> list[dict[str, Any]]:
@@ -246,10 +438,7 @@ def normalize_intraday_records(df: pd.DataFrame) -> list[dict[str, Any]]:
 def estimate_intraday_from_daily(history: pd.DataFrame) -> list[dict[str, Any]]:
     if history.empty:
         return []
-    trading_times = []
-    for hour, minute_start, minute_end in [(9, 30, 59), (10, 0, 59), (11, 0, 30), (13, 0, 59), (14, 0, 59), (15, 0, 0)]:
-        for minute in range(minute_start, minute_end + 1):
-            trading_times.append(f"{hour:02d}:{minute:02d}")
+    trading_times = a_share_trading_times()
     total = max(1, len(trading_times))
     rows = []
     for _, daily in history.tail(5).iterrows():
@@ -296,7 +485,7 @@ def fetch_order_book(symbol: str, history: pd.DataFrame) -> dict[str, Any]:
     try:
         import akshare as ak
 
-        df = ak.stock_bid_ask_em(symbol=symbol)
+        df = call_akshare(ak.stock_bid_ask_em, symbol=symbol)
         rows = dataframe_records(df)
         return {
             "available": True,
@@ -305,6 +494,17 @@ def fetch_order_book(symbol: str, history: pd.DataFrame) -> dict[str, Any]:
             "fallback": False,
         }
     except Exception as exc:
+        quote = fetch_realtime_quote(symbol)
+        if quote.get("levels"):
+            return {
+                "available": True,
+                "source": "新浪五档盘口",
+                "rows": [
+                    {"item": row["item"], "value": row["value"], "volume": row["volume"]}
+                    for row in quote["levels"]
+                ],
+                "fallback": False,
+            }
         latest = history.iloc[-1] if not history.empty else {}
         previous = history.iloc[-2] if len(history) > 1 else latest
         price = safe_round(latest.get("close"))
@@ -334,7 +534,7 @@ def fetch_capital_flow(symbol: str, asset_type: str, history: pd.DataFrame) -> d
             import akshare as ak
 
             market = "sh" if symbol.startswith("6") else "sz"
-            df = ak.stock_individual_fund_flow(stock=symbol, market=market)
+            df = call_akshare(ak.stock_individual_fund_flow, stock=symbol, market=market)
             rows = normalize_fund_flow_records(df)
             available = bool(rows)
             source = "东方财富个股资金流"
@@ -359,7 +559,7 @@ def fetch_chip_profile(symbol: str, asset_type: str, history: pd.DataFrame) -> d
         try:
             import akshare as ak
 
-            df = ak.stock_cyq_em(symbol=symbol, adjust="")
+            df = call_akshare(ak.stock_cyq_em, symbol=symbol, adjust="")
             eastmoney_rows = dataframe_records(df.tail(30))
         except Exception as exc:
             error = str(exc)[:220]
@@ -378,7 +578,7 @@ def fetch_symbol_news(symbol: str) -> dict[str, Any]:
     try:
         import akshare as ak
 
-        df = ak.stock_news_em(symbol=symbol)
+        df = call_akshare(ak.stock_news_em, symbol=symbol)
         rows = []
         for item in dataframe_records(df.head(12)):
             title = first_value(item, ["新闻标题", "标题", "title"]) or pick_by_position(item, 1)

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import math
+import os
 import time
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,56 @@ import numpy as np
 import pandas as pd
 
 from .config import CACHE_DIR, DEFAULT_UNIVERSE, MAIN_BOARD_PREFIXES, UniverseItem
+
+
+PROXY_ENV_KEYS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+
+for key in PROXY_ENV_KEYS:
+    os.environ[key] = ""
+
+
+@contextmanager
+def without_proxy_env():
+    previous = {key: os.environ.get(key) for key in PROXY_ENV_KEYS}
+    for key in PROXY_ENV_KEYS:
+        os.environ[key] = ""
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def has_local_proxy_env() -> bool:
+    return any(
+        value and ("127.0.0.1" in value or "localhost" in value)
+        for key in PROXY_ENV_KEYS
+        for value in [os.environ.get(key)]
+    )
+
+
+def call_akshare(func: Any, *args: Any, **kwargs: Any) -> Any:
+    direct_error: Exception | None = None
+    for attempt in range(2):
+        try:
+            with without_proxy_env():
+                return func(*args, **kwargs)
+        except Exception as exc:
+            direct_error = exc
+            if attempt == 0:
+                time.sleep(0.4)
+    try:
+        return func(*args, **kwargs)
+    except Exception as exc:
+        message = str(exc).lower()
+        if "proxy" not in message and "127.0.0.1" not in message and "localhost" not in message:
+            raise
+        if direct_error:
+            raise direct_error
+        raise
 
 
 class DataProvider:
@@ -68,7 +120,8 @@ class DataProvider:
             try:
                 ak = self._ak()
                 if asset_type == "etf":
-                    raw = ak.fund_etf_hist_em(
+                    raw = call_akshare(
+                        ak.fund_etf_hist_em,
                         symbol=symbol,
                         period="daily",
                         start_date=start_date,
@@ -76,7 +129,8 @@ class DataProvider:
                         adjust="qfq",
                     )
                 else:
-                    raw = ak.stock_zh_a_hist(
+                    raw = call_akshare(
+                        ak.stock_zh_a_hist,
                         symbol=symbol,
                         period="daily",
                         start_date=start_date,
@@ -137,8 +191,8 @@ class DataProvider:
         rows: list[dict[str, Any]] = []
         try:
             ak = self._ak()
-            stock_spot = ak.stock_zh_a_spot_em()
-            etf_spot = ak.fund_etf_spot_em()
+            stock_spot = call_akshare(ak.stock_zh_a_spot_em)
+            etf_spot = call_akshare(ak.fund_etf_spot_em)
             frames = [
                 self._normalize_spot(stock_spot, "stock"),
                 self._normalize_spot(etf_spot, "etf"),
