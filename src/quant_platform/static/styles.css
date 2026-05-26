@@ -197,6 +197,122 @@ h2 {
   margin-bottom: 12px;
 }
 
+.home-entry {
+  min-height: 330px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 14px;
+}
+
+.home-search-card {
+  width: min(820px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 22px;
+}
+
+.home-search-card h2 {
+  text-align: center;
+  font-size: 22px;
+  margin-bottom: 16px;
+}
+
+.home-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 112px;
+  gap: 10px;
+}
+
+.home-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.home-controls label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+}
+
+.home-controls input,
+.home-controls select,
+.holding-form input {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: #ffffff;
+  color: var(--text);
+}
+
+.home-controls .checkline {
+  display: flex;
+  align-items: end;
+  justify-content: flex-start;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.home-controls .checkline input {
+  min-height: auto;
+}
+
+.hot-board {
+  margin-top: 16px;
+}
+
+.hot-title {
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+.hot-rows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hot-pill {
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: #f8fbfc;
+  cursor: pointer;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.hot-pill:hover {
+  border-color: #8ac9bd;
+  color: var(--accent);
+}
+
+.home-result {
+  margin-bottom: 14px;
+}
+
+.home-result.hidden {
+  display: none;
+}
+
+.home-result-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);
+}
+
+.holding-form {
+  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: 120px minmax(120px, 1fr) 130px 130px 92px;
+  gap: 10px;
+}
+
 .metric,
 .panel {
   background: var(--surface);
@@ -566,6 +682,17 @@ td {
   .symbol-layout,
   .market-info-grid,
   .risk-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .home-entry {
+    min-height: 280px;
+  }
+
+  .home-search-row,
+  .home-controls,
+  .home-result-body,
+  .holding-form {
     grid-template-columns: 1fr;
   }
 

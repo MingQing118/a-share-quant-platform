@@ -5,6 +5,8 @@ const state = {
   snapshot: [],
   symbolAnalysis: null,
   symbolPeriod: "daily",
+  hotRows: [],
+  holdings: [],
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -39,6 +41,14 @@ function bindActions() {
   $("#runSignalsBtn").addEventListener("click", withBusy("#runSignalsBtn", runSignals));
   $("#runBacktestBtn").addEventListener("click", withBusy("#runBacktestBtn", runBacktest));
   $("#analyzeSymbolBtn").addEventListener("click", withBusy("#analyzeSymbolBtn", analyzeSymbol));
+  $("#homeAnalyzeBtn").addEventListener("click", withBusy("#homeAnalyzeBtn", analyzeHomeSymbol));
+  $("#homeSymbolInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      $("#homeAnalyzeBtn").click();
+    }
+  });
+  $("#addHoldingBtn").addEventListener("click", addHolding);
   $("#symbolInput").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -71,8 +81,10 @@ function withBusy(selector, fn) {
 }
 
 async function refreshAll() {
-  await Promise.allSettled([loadHealth(), loadSnapshot(), loadLatestSignals(), loadLatestBacktest()]);
+  loadHoldings();
+  await Promise.allSettled([loadHealth(), loadSnapshot(), loadLatestSignals(), loadLatestBacktest(), loadHotRows()]);
   await loadPlan();
+  renderHoldings();
 }
 
 async function loadHealth() {
@@ -139,6 +151,12 @@ async function loadPlan() {
   renderPlan(data.plan || []);
 }
 
+async function loadHotRows() {
+  const data = await api("/api/market/hot");
+  state.hotRows = data.rows || [];
+  renderHotRows();
+}
+
 async function analyzeSymbol() {
   const raw = $("#symbolInput").value.trim();
   if (!raw) {
@@ -148,6 +166,24 @@ async function analyzeSymbol() {
   toast(`正在分析 ${raw}`);
   const data = await api(`/api/symbol/${encodeURIComponent(raw)}/analysis`);
   state.symbolAnalysis = data;
+  renderSymbolAnalysis();
+  toast(`${data.symbol} 分析完成`);
+}
+
+async function analyzeHomeSymbol() {
+  const raw = $("#homeSymbolInput").value.trim();
+  if (!raw) {
+    toast("请输入股票或 ETF 代码");
+    return;
+  }
+  const cash = Number($("#homeCashInput").value || 15000);
+  const strategy = $("#homeStrategySelect").value || "balanced";
+  const runBacktest = $("#homeRunBacktest").checked;
+  toast(`正在分析 ${raw}`);
+  const data = await api(`/api/symbol/${encodeURIComponent(raw)}/analysis?initial_cash=${cash}&strategy=${strategy}&run_backtest=${runBacktest}`);
+  state.symbolAnalysis = data;
+  $("#symbolInput").value = data.symbol;
+  renderHomeResult(data);
   renderSymbolAnalysis();
   toast(`${data.symbol} 分析完成`);
 }
@@ -248,6 +284,108 @@ function renderPlan(plan) {
     <td>${fmtMoney(row.estimated_cash)}</td>
     <td>${row.reason}</td>
   </tr>`).join("") || emptyRow(7, "暂无买入计划，先生成今日信号");
+}
+
+function renderHotRows() {
+  $("#hotRows").innerHTML = (state.hotRows || []).slice(0, 8).map((row) => `<button class="hot-pill" data-symbol="${row.symbol}">
+    <strong>${row.symbol}</strong><span>${row.name}</span>${row.score ? `<span>${fmt(row.score)}</span>` : ""}
+  </button>`).join("") || `<span class="hot-pill">暂无热门候选</span>`;
+  $$("#hotRows .hot-pill[data-symbol]").forEach((button) => {
+    button.addEventListener("click", () => {
+      $("#homeSymbolInput").value = button.dataset.symbol;
+      $("#homeAnalyzeBtn").click();
+    });
+  });
+}
+
+function renderHomeResult(data) {
+  $("#homeResult").classList.remove("hidden");
+  const signal = data.signal || {};
+  const advice = data.advice || {};
+  const stats = data.stats || {};
+  const settings = data.settings || {};
+  $("#homeResultTitle").textContent = `${data.symbol} ${data.name}`;
+  $("#homeResultSignal").textContent = `${settings.strategy_name || "策略"} / ${signal.action || "WAIT"} / ${fmt(signal.score)}`;
+  $("#homeResultAdvice").innerHTML = `
+    <strong>${advice.summary || ""}</strong>
+    <p>${advice.trade || ""}</p>
+    <p>${signal.reason || ""}</p>
+  `;
+  $("#homeResultStats").innerHTML = [
+    ["最新日期", stats.latest_date || "-"],
+    ["最新收盘", fmt(stats.latest_close)],
+    ["20日收益", fmtPctValue(stats.return_20d)],
+    ["60日收益", fmtPctValue(stats.return_60d)],
+    ["回测金额", fmtMoney(settings.initial_cash)],
+    ["回测收益", data.backtest?.available ? fmtPct(data.backtest.total_return) : "未回测"],
+    ["最大回撤", data.backtest?.available ? fmtPct(data.backtest.max_drawdown) : "-"],
+  ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
+}
+
+function loadHoldings() {
+  try {
+    state.holdings = JSON.parse(localStorage.getItem("quant_holdings") || "[]");
+  } catch {
+    state.holdings = [];
+  }
+}
+
+function saveHoldings() {
+  localStorage.setItem("quant_holdings", JSON.stringify(state.holdings));
+}
+
+function addHolding() {
+  const rawSymbol = $("#holdingSymbol").value.trim().replace(/\D/g, "");
+  const symbol = rawSymbol ? rawSymbol.padStart(6, "0") : "";
+  const name = $("#holdingName").value.trim() || symbol;
+  const shares = Number($("#holdingShares").value || 0);
+  const cost = Number($("#holdingCost").value || 0);
+  if (!symbol || shares <= 0 || cost <= 0) {
+    toast("请填写代码、数量和成本价");
+    return;
+  }
+  const existing = state.holdings.find((row) => row.symbol === symbol);
+  if (existing) {
+    existing.name = name;
+    existing.shares = shares;
+    existing.cost = cost;
+  } else {
+    state.holdings.push({ symbol, name, shares, cost });
+  }
+  saveHoldings();
+  renderHoldings();
+  $("#holdingSymbol").value = "";
+  $("#holdingName").value = "";
+  $("#holdingShares").value = "";
+  $("#holdingCost").value = "";
+}
+
+function renderHoldings() {
+  const spotMap = new Map((state.snapshot || []).map((row) => [row.symbol, row]));
+  $("#holdingRows").innerHTML = (state.holdings || []).map((row) => {
+    const spot = spotMap.get(row.symbol);
+    const price = Number(spot?.price || row.cost);
+    const value = price * Number(row.shares);
+    const pnl = (price - Number(row.cost)) * Number(row.shares);
+    const pnlClass = pnl >= 0 ? "positive" : "negative";
+    return `<tr>
+      <td>${row.symbol}</td>
+      <td>${row.name}</td>
+      <td>${fmt(row.shares)}</td>
+      <td>${fmt(row.cost)}</td>
+      <td>${fmt(price)}</td>
+      <td>${fmtMoney(value)}</td>
+      <td class="${pnlClass}">${fmtMoney(pnl)}</td>
+      <td><button data-remove-holding="${row.symbol}">删除</button></td>
+    </tr>`;
+  }).join("") || emptyRow(8, "暂无持仓，先在上方添加");
+  $$("[data-remove-holding]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.holdings = state.holdings.filter((row) => row.symbol !== button.dataset.removeHolding);
+      saveHoldings();
+      renderHoldings();
+    });
+  });
 }
 
 function renderSymbolAnalysis() {

@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -44,6 +44,42 @@ class SettingsRequest(BaseModel):
 
 def merged_settings(extra: dict[str, Any] | None = None) -> dict[str, Any]:
     return {**DEFAULT_SETTINGS, **(extra or {})}
+
+
+def strategy_settings(initial_cash: float | None = None, strategy: str = "balanced") -> dict[str, Any]:
+    settings = dict(DEFAULT_SETTINGS)
+    if initial_cash and initial_cash > 0:
+        settings["initial_cash"] = float(initial_cash)
+
+    profiles = {
+        "conservative": {
+            "strategy_name": "稳健趋势",
+            "buy_score_threshold": 72.0,
+            "watch_score_threshold": 62.0,
+            "max_single_position_pct": 0.25,
+            "target_gross_exposure": 0.60,
+            "max_drawdown": 0.10,
+        },
+        "balanced": {
+            "strategy_name": "均衡多因子",
+            "buy_score_threshold": 68.0,
+            "watch_score_threshold": 58.0,
+            "max_single_position_pct": 0.35,
+            "target_gross_exposure": 0.90,
+            "max_drawdown": 0.15,
+        },
+        "aggressive": {
+            "strategy_name": "激进动量",
+            "buy_score_threshold": 63.0,
+            "watch_score_threshold": 54.0,
+            "max_single_position_pct": 0.50,
+            "target_gross_exposure": 1.00,
+            "max_drawdown": 0.18,
+        },
+    }
+    settings.update(profiles.get(strategy, profiles["balanced"]))
+    settings["strategy_key"] = strategy if strategy in profiles else "balanced"
+    return settings
 
 
 def update_data_job() -> None:
@@ -131,11 +167,58 @@ async def snapshot() -> dict[str, Any]:
 
 
 @app.get("/api/symbol/{symbol}/analysis")
-async def symbol_analysis(symbol: str) -> dict[str, Any]:
+async def symbol_analysis(
+    symbol: str,
+    initial_cash: float | None = Query(default=None, ge=1000),
+    strategy: str = Query(default="balanced"),
+    run_backtest: bool = Query(default=True),
+) -> dict[str, Any]:
     try:
-        return await asyncio.to_thread(analyze_symbol, provider, symbol, DEFAULT_SETTINGS)
+        return await asyncio.to_thread(
+            analyze_symbol,
+            provider,
+            symbol,
+            strategy_settings(initial_cash, strategy),
+            None,
+            None,
+            run_backtest,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/market/hot")
+def hot_symbols() -> dict[str, Any]:
+    signals = latest_signals()
+    if signals:
+        rows = [
+            {
+                "symbol": row.get("symbol"),
+                "name": row.get("name"),
+                "asset_type": row.get("asset_type"),
+                "score": row.get("score"),
+                "action": row.get("action"),
+                "reason": row.get("reason", "")[:80],
+            }
+            for row in signals
+            if row.get("symbol")
+        ][:8]
+    else:
+        preferred = ["510300", "159995", "515790", "512100", "600036", "600900", "000001", "601899"]
+        rows = [
+            {
+                "symbol": item.symbol,
+                "name": item.name,
+                "asset_type": item.asset_type,
+                "score": None,
+                "action": "HOT",
+                "reason": "默认热门候选",
+            }
+            for code in preferred
+            for item in DEFAULT_UNIVERSE
+            if item.symbol == code
+        ]
+    return {"rows": rows[:8], "source": "最新策略热榜 / 默认候选"}
 
 
 @app.post("/api/signals/run")

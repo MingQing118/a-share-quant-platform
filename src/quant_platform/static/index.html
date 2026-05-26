@@ -19,12 +19,12 @@
           </div>
         </div>
         <nav class="tabs" aria-label="主导航">
-          <button class="tab active" data-tab="dashboard"><i data-lucide="layout-dashboard"></i><span>仪表盘</span></button>
+          <button class="tab active" data-tab="dashboard"><i data-lucide="search"></i><span>首页</span></button>
           <button class="tab" data-tab="data"><i data-lucide="database"></i><span>数据</span></button>
           <button class="tab" data-tab="symbol"><i data-lucide="candlestick-chart"></i><span>个股</span></button>
           <button class="tab" data-tab="signals"><i data-lucide="radar"></i><span>信号</span></button>
           <button class="tab" data-tab="backtest"><i data-lucide="line-chart"></i><span>回测</span></button>
-          <button class="tab" data-tab="portfolio"><i data-lucide="briefcase"></i><span>组合</span></button>
+          <button class="tab" data-tab="portfolio"><i data-lucide="briefcase"></i><span>持仓</span></button>
           <button class="tab" data-tab="risk"><i data-lucide="shield-alert"></i><span>风控</span></button>
         </nav>
       </aside>
@@ -44,6 +44,50 @@
         </header>
 
         <section id="dashboard" class="view active">
+          <section class="home-entry">
+            <div class="home-search-card">
+              <h2>输入股票或 ETF 代码</h2>
+              <div class="home-search-row">
+                <div class="search-box">
+                  <i data-lucide="search"></i>
+                  <input id="homeSymbolInput" placeholder="例如 600036 / 510300 / 159995" maxlength="12" />
+                </div>
+                <button id="homeAnalyzeBtn" class="primary"><i data-lucide="scan-search"></i><span>分析</span></button>
+              </div>
+              <div class="home-controls">
+                <label>
+                  <span>回测金额</span>
+                  <input id="homeCashInput" type="number" min="1000" step="1000" value="15000" />
+                </label>
+                <label>
+                  <span>策略方法</span>
+                  <select id="homeStrategySelect">
+                    <option value="balanced" selected>均衡多因子</option>
+                    <option value="conservative">稳健趋势</option>
+                    <option value="aggressive">激进动量</option>
+                  </select>
+                </label>
+                <label class="checkline">
+                  <input id="homeRunBacktest" type="checkbox" checked />
+                  <span>同时回测</span>
+                </label>
+              </div>
+              <div class="hot-board">
+                <div class="hot-title">热门股票 / ETF</div>
+                <div id="hotRows" class="hot-rows"></div>
+              </div>
+            </div>
+          </section>
+          <section id="homeResult" class="panel home-result hidden">
+            <div class="panel-head">
+              <h2 id="homeResultTitle">分析结果</h2>
+              <span id="homeResultSignal">暂无</span>
+            </div>
+            <div class="home-result-body">
+              <div id="homeResultAdvice" class="advice-box"></div>
+              <div id="homeResultStats" class="metric-list"></div>
+            </div>
+          </section>
           <div class="metrics-grid">
             <div class="metric">
               <span>默认本金</span>
@@ -237,6 +281,27 @@
         </section>
 
         <section id="portfolio" class="view">
+          <section class="panel symbol-search">
+            <div class="panel-head">
+              <h2>我的持仓</h2>
+              <span>本地记录，不上传</span>
+            </div>
+            <div class="holding-form">
+              <input id="holdingSymbol" placeholder="代码" maxlength="12" />
+              <input id="holdingName" placeholder="名称" />
+              <input id="holdingShares" type="number" min="0" step="100" placeholder="股数/份额" />
+              <input id="holdingCost" type="number" min="0" step="0.001" placeholder="成本价" />
+              <button id="addHoldingBtn" class="primary"><i data-lucide="plus"></i><span>添加</span></button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>代码</th><th>名称</th><th>数量</th><th>成本价</th><th>参考价</th><th>市值</th><th>盈亏</th><th>操作</th></tr>
+                </thead>
+                <tbody id="holdingRows"></tbody>
+              </table>
+            </div>
+          </section>
           <section class="panel">
             <div class="panel-head">
               <h2>半自动交易计划</h2>

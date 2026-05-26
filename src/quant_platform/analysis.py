@@ -39,6 +39,7 @@ def analyze_symbol(
     settings: dict[str, Any] | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
+    run_backtest_enabled: bool = True,
 ) -> dict[str, Any]:
     settings = {**DEFAULT_SETTINGS, **(settings or {})}
     symbol = normalize_symbol(raw_symbol)
@@ -60,7 +61,11 @@ def analyze_symbol(
     daily_chart = chart_payload(history)
     weekly_chart = chart_payload(resample_ohlcv(history, "W-FRI"))
     monthly_chart = chart_payload(resample_ohlcv(history, "ME"))
-    backtest = run_symbol_backtest(provider, item, settings, start_date, end_date)
+    backtest = (
+        run_symbol_backtest(provider, item, settings, start_date, end_date)
+        if run_backtest_enabled
+        else {"available": False, "reason": "本次分析未启用回测"}
+    )
     public_info = fetch_public_market_info(symbol, asset_type, history)
     policy_summary = local_policy_summary(public_info["news"].get("rows", []))
     latest = daily_chart[-1] if daily_chart else {}
@@ -69,6 +74,7 @@ def analyze_symbol(
         "symbol": symbol,
         "name": name,
         "asset_type": asset_type,
+        "settings": settings,
         "latest": latest,
         "market": market,
         "signal": signal,
