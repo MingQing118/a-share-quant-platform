@@ -5,6 +5,7 @@ const state = {
   snapshot: [],
   symbolAnalysis: null,
   symbolPeriod: "daily",
+  homeChartMode: "minute",
   hotRows: [],
   holdings: [],
 };
@@ -61,6 +62,14 @@ function bindActions() {
       button.classList.add("active");
       state.symbolPeriod = button.dataset.period || "daily";
       renderSymbolAnalysis();
+    });
+  });
+  $$(".market-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      $$(".market-tab").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      state.homeChartMode = button.dataset.homeChart || "minute";
+      renderHomeTerminalView();
     });
   });
 }
@@ -301,25 +310,229 @@ function renderHotRows() {
 function renderHomeResult(data) {
   $("#homeResult").classList.remove("hidden");
   const signal = data.signal || {};
-  const advice = data.advice || {};
   const stats = data.stats || {};
   const settings = data.settings || {};
   $("#homeResultTitle").textContent = `${data.symbol} ${data.name}`;
   $("#homeResultSignal").textContent = `${settings.strategy_name || "策略"} / ${signal.action || "WAIT"} / ${fmt(signal.score)}`;
-  $("#homeResultAdvice").innerHTML = `
-    <strong>${advice.summary || ""}</strong>
-    <p>${advice.trade || ""}</p>
-    <p>${signal.reason || ""}</p>
-  `;
-  $("#homeResultStats").innerHTML = [
-    ["最新日期", stats.latest_date || "-"],
-    ["最新收盘", fmt(stats.latest_close)],
-    ["20日收益", fmtPctValue(stats.return_20d)],
-    ["60日收益", fmtPctValue(stats.return_60d)],
-    ["回测金额", fmtMoney(settings.initial_cash)],
-    ["回测收益", data.backtest?.available ? fmtPct(data.backtest.total_return) : "未回测"],
-    ["最大回撤", data.backtest?.available ? fmtPct(data.backtest.max_drawdown) : "-"],
+  const latest = data.latest || {};
+  const changePct = Number(latest.pct_change ?? stats.return_5d ?? 0);
+  const close = Number(latest.close ?? stats.latest_close ?? 0);
+  const changeValue = latest.open ? close - Number(latest.open) : 0;
+  const up = changePct >= 0;
+  $("#homeQuotePrice").textContent = fmt(close);
+  $("#homeQuotePrice").style.color = up ? "#ff4d57" : "#22b14c";
+  $("#homeQuoteChange").textContent = `${changeValue >= 0 ? "+" : ""}${fmt(changeValue)}  ${changePct >= 0 ? "+" : ""}${fmtPctValue(changePct)}`;
+  $("#homeQuoteChange").style.color = up ? "#ff4d57" : "#22b14c";
+  $("#homeQuoteStats").innerHTML = [
+    ["高", fmt(latest.high)],
+    ["低", fmt(latest.low)],
+    ["开", fmt(latest.open)],
+    ["量", fmtAmount(latest.volume)],
+    ["额", fmtAmount(latest.amount)],
+    ["振幅", fmtPctValue(calcAmplitude(latest))],
+    ["20日", fmtPctValue(stats.return_20d)],
+    ["60日", fmtPctValue(stats.return_60d)],
+    ["回测", data.backtest?.available ? fmtPct(data.backtest.total_return) : "未测"],
   ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
+  $("#homeMainForce").textContent = `主力推断：${data.main_force?.label || "--"} ${data.main_force?.score ?? ""}`;
+  $("#homePolicySummary").textContent = `政策/新闻：${data.policy_summary?.sentiment || "中性"}`;
+  state.homeChartMode = "minute";
+  $$(".market-tab").forEach((item) => item.classList.toggle("active", item.dataset.homeChart === "minute"));
+  renderHomeTerminalView();
+}
+
+function renderHomeTerminalView() {
+  const data = state.symbolAnalysis;
+  if (!data) return;
+  const mode = state.homeChartMode || "minute";
+  $("#homeInfoPanel").classList.remove("active");
+  $("#homeInfoPanel").innerHTML = "";
+  $("#homeMarketChart").style.display = "block";
+  if (mode === "minute") {
+    renderHomeMinuteChart(data.intraday?.latest || [], data);
+  } else if (mode === "five") {
+    renderHomeMinuteChart(data.intraday?.five_day || [], data, true);
+  } else if (["daily", "weekly", "monthly"].includes(mode)) {
+    renderHomeKlineChart(data.charts?.[mode] || data.chart || [], data);
+  } else {
+    $("#homeMarketChart").style.display = "none";
+    $("#homeInfoPanel").classList.add("active");
+    if (mode === "funds") renderHomeFundsPanel(data);
+    if (mode === "chips") renderHomeChipsPanel(data);
+    if (mode === "news") renderHomeNewsPanel(data);
+    if (mode === "strategy") renderHomeStrategyPanel(data);
+  }
+  renderHomeOrderBook(data);
+}
+
+function renderHomeMinuteChart(rows, data, isFiveDay = false) {
+  const target = $("#homeMarketChart");
+  if (!target || !window.echarts) return;
+  window.echarts.dispose(target);
+  const chart = window.echarts.init(target, "dark");
+  const xData = rows.map((row) => isFiveDay ? row.datetime.slice(5) : row.time);
+  const closeData = rows.map((row) => row.close);
+  const avgData = rows.map((row) => row.avg || row.close);
+  const volumeData = rows.map((row, index) => {
+    const prev = rows[index - 1]?.close ?? row.open ?? row.close;
+    return {
+      value: row.volume,
+      itemStyle: { color: Number(row.close) >= Number(prev) ? "#ff4d57" : "#22b14c" },
+    };
+  });
+  const title = data.intraday?.source || "分时";
+  chart.setOption({
+    backgroundColor: "#0b0d0f",
+    animation: false,
+    title: { text: title, left: 12, top: 8, textStyle: { color: "#d7dce1", fontSize: 13 } },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    grid: [
+      { left: 58, right: 18, top: 42, height: 300 },
+      { left: 58, right: 18, top: 382, height: 120 },
+    ],
+    xAxis: [
+      { type: "category", data: xData, boundaryGap: false, axisLine: { lineStyle: { color: "#333a40" } }, axisLabel: { color: "#9aa3aa" } },
+      { type: "category", gridIndex: 1, data: xData, boundaryGap: true, axisLine: { lineStyle: { color: "#333a40" } }, axisLabel: { color: "#9aa3aa" } },
+    ],
+    yAxis: [
+      { scale: true, splitLine: { lineStyle: { color: "#242a30" } }, axisLabel: { color: "#9aa3aa" } },
+      { scale: true, gridIndex: 1, splitLine: { lineStyle: { color: "#242a30" } }, axisLabel: { color: "#9aa3aa" } },
+    ],
+    dataZoom: isFiveDay ? [{ type: "inside", xAxisIndex: [0, 1], start: 55, end: 100 }] : [],
+    series: [
+      { name: "最新", type: "line", data: closeData, showSymbol: false, smooth: true, lineStyle: { color: "#d7b5ff", width: 1.5 } },
+      { name: "均价", type: "line", data: avgData, showSymbol: false, smooth: true, lineStyle: { color: "#d99a31", width: 1.4 } },
+      { name: "分时量", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: volumeData },
+    ],
+  });
+}
+
+function renderHomeKlineChart(rows, data) {
+  const target = $("#homeMarketChart");
+  if (!target || !window.echarts) return;
+  window.echarts.dispose(target);
+  const chart = window.echarts.init(target, "dark");
+  const dates = rows.map((row) => row.date);
+  const kData = rows.map((row) => [row.open, row.close, row.low, row.high]);
+  const volumes = rows.map((row) => ({
+    value: row.volume,
+    itemStyle: { color: Number(row.close) >= Number(row.open) ? "#ff4d57" : "#22b14c" },
+  }));
+  const macdBars = rows.map((row) => ({
+    value: row.macd_hist,
+    itemStyle: { color: Number(row.macd_hist || 0) >= 0 ? "#ff4d57" : "#22b14c" },
+  }));
+  chart.setOption({
+    backgroundColor: "#0b0d0f",
+    animation: false,
+    legend: { top: 8, textStyle: { color: "#aab2b8" }, data: ["K线", "MA5", "MA20", "MA60", "成交量", "MACD", "DIF", "DEA"] },
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    axisPointer: { link: [{ xAxisIndex: "all" }] },
+    grid: [
+      { left: 58, right: 18, top: 44, height: 285 },
+      { left: 58, right: 18, top: 365, height: 85 },
+      { left: 58, right: 18, top: 485, height: 85 },
+    ],
+    xAxis: [
+      { type: "category", data: dates, boundaryGap: false, axisLine: { lineStyle: { color: "#333a40" } }, axisLabel: { color: "#9aa3aa" } },
+      { type: "category", gridIndex: 1, data: dates, boundaryGap: false, axisLabel: { show: false } },
+      { type: "category", gridIndex: 2, data: dates, boundaryGap: false, axisLabel: { color: "#9aa3aa" } },
+    ],
+    yAxis: [
+      { scale: true, splitLine: { lineStyle: { color: "#242a30" } }, axisLabel: { color: "#9aa3aa" } },
+      { scale: true, gridIndex: 1, splitLine: { lineStyle: { color: "#242a30" } }, axisLabel: { color: "#9aa3aa" } },
+      { scale: true, gridIndex: 2, splitLine: { lineStyle: { color: "#242a30" } }, axisLabel: { color: "#9aa3aa" } },
+    ],
+    dataZoom: [{ type: "inside", xAxisIndex: [0, 1, 2], start: 45, end: 100 }],
+    series: [
+      {
+        name: "K线",
+        type: "candlestick",
+        data: kData,
+        itemStyle: { color: "#ff4d57", color0: "#22b14c", borderColor: "#ff4d57", borderColor0: "#22b14c" },
+      },
+      homeLine("MA5", rows.map((row) => row.ma5), "#c6dcff"),
+      homeLine("MA20", rows.map((row) => row.ma20), "#d99a31"),
+      homeLine("MA60", rows.map((row) => row.ma60), "#af7cff"),
+      { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: volumes },
+      { name: "MACD", type: "bar", xAxisIndex: 2, yAxisIndex: 2, data: macdBars },
+      homeLine("DIF", rows.map((row) => row.macd), "#80c7ff", 2, 2),
+      homeLine("DEA", rows.map((row) => row.macd_signal), "#ff9d52", 2, 2),
+    ],
+  });
+}
+
+function homeLine(name, data, color, xAxisIndex = 0, yAxisIndex = 0) {
+  return { name, type: "line", xAxisIndex, yAxisIndex, data, showSymbol: false, smooth: true, lineStyle: { color, width: 1.3 } };
+}
+
+function renderHomeOrderBook(data) {
+  const rows = data.order_book?.rows || [];
+  const latestPrice = Number(data.latest?.close || 0);
+  const fallback = rows.slice(0, 10).map((row) => {
+    const keys = Object.keys(row);
+    return { label: row.item || row.项目 || keys[0], price: row.value || row.值 || row[keys[1]], amount: "" };
+  });
+  let bookRows = fallback;
+  if (!data.order_book?.available) {
+    bookRows = [];
+    for (let i = 5; i >= 1; i--) bookRows.push({ label: `卖${i}`, price: latestPrice ? latestPrice + i * 0.001 : "--", amount: "--" });
+    for (let i = 1; i <= 5; i++) bookRows.push({ label: `买${i}`, price: latestPrice ? latestPrice - i * 0.001 : "--", amount: "--" });
+  }
+  $("#homeOrderBook").innerHTML = bookRows.slice(0, 14).map((row) => {
+    const price = Number(row.price);
+    const up = !Number.isNaN(price) && price >= latestPrice;
+    return `<div class="book-row">
+      <span>${row.label || "-"}</span>
+      <span class="price" style="color:${up ? "#ff4d57" : "#22b14c"}">${fmtReadable(row.price)}</span>
+      <span class="amount">${fmtReadable(row.amount)}</span>
+    </div>`;
+  }).join("");
+}
+
+function renderHomeFundsPanel(data) {
+  const rows = data.capital?.rows || [];
+  const summary = data.capital?.summary || {};
+  $("#homeInfoPanel").innerHTML = `
+    <h3>资金流</h3>
+    <p>近5日主力：${fmtAmount(summary.five_day_main_net)}，方向：${summary.direction || "--"}，强度：${fmt(summary.strength)}</p>
+    <table class="terminal-table"><thead><tr><th>日期</th><th>主力净额</th><th>超大单</th><th>涨跌幅</th></tr></thead>
+    <tbody>${rows.slice(-12).reverse().map((row) => `<tr><td>${row.date}</td><td>${fmtAmount(row.main_net)}</td><td>${fmtAmount(row.super_net)}</td><td>${fmtPctValue(row.pct_change)}</td></tr>`).join("")}</tbody></table>
+  `;
+}
+
+function renderHomeChipsPanel(data) {
+  const peaks = data.chips?.peaks || [];
+  $("#homeInfoPanel").innerHTML = `
+    <h3>筹码峰</h3>
+    <p>来源：${data.chips?.source || "--"}。峰值可作为压力/支撑区参考。</p>
+    <table class="terminal-table"><thead><tr><th>价格区</th><th>筹码强度</th><th>成交量估算</th></tr></thead>
+    <tbody>${peaks.map((row) => `<tr><td>${fmt(row.price)}</td><td>${fmt(row.weight)}</td><td>${fmtAmount(row.volume)}</td></tr>`).join("")}</tbody></table>
+  `;
+}
+
+function renderHomeNewsPanel(data) {
+  const rows = data.news?.rows || [];
+  $("#homeInfoPanel").innerHTML = `
+    <h3>资讯 / 政策</h3>
+    <p>${data.policy_summary?.summary || "暂无摘要"}</p>
+    <div class="terminal-news">${rows.slice(0, 8).map((row) => `<article><strong>${row.title || "-"}</strong><span>${row.time || ""} ${row.source || ""} · ${row.sentiment || "中性"}</span><p>${truncate(row.content || "", 110)}</p></article>`).join("")}</div>
+  `;
+}
+
+function renderHomeStrategyPanel(data) {
+  const advice = data.advice || {};
+  const force = data.main_force || {};
+  const backtest = data.backtest || {};
+  $("#homeInfoPanel").innerHTML = `
+    <h3>AI策略 / 量化结论</h3>
+    <p>${advice.summary || ""}</p>
+    <p>${advice.trade || ""}</p>
+    <p>综合信号：${data.signal?.action || "WAIT"}，分数 ${fmt(data.signal?.score)}。${data.signal?.reason || ""}</p>
+    <p>主力推断：${force.label || "--"}，评分 ${fmt(force.score)}。${(force.reasons || []).join("；")}</p>
+    <p>回测：${backtest.available ? `收益 ${fmtPct(backtest.total_return)}，最大回撤 ${fmtPct(backtest.max_drawdown)}，交易 ${backtest.trade_count || 0} 次` : (backtest.reason || "未回测")}</p>
+  `;
 }
 
 function loadHoldings() {
@@ -624,6 +837,14 @@ function fmtPct(value) {
 function fmtPctValue(value) {
   if (value === null || value === undefined || Number.isNaN(Number(value))) return "-";
   return `${Number(value).toFixed(2)}%`;
+}
+
+function calcAmplitude(row) {
+  const high = Number(row?.high);
+  const low = Number(row?.low);
+  const open = Number(row?.open || row?.close);
+  if (!open || Number.isNaN(high) || Number.isNaN(low)) return null;
+  return (high - low) / open * 100;
 }
 
 function fmtMoney(value) {

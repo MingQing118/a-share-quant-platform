@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>A 股量化交易辅助平台</title>
-    <link rel="stylesheet" href="/static/styles.css?v=20260525-market1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20260526-terminal1" />
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
   </head>
@@ -78,14 +78,42 @@
               </div>
             </div>
           </section>
-          <section id="homeResult" class="panel home-result hidden">
-            <div class="panel-head">
-              <h2 id="homeResultTitle">分析结果</h2>
-              <span id="homeResultSignal">暂无</span>
+          <section id="homeResult" class="home-terminal hidden">
+            <div class="quote-head">
+              <div>
+                <h2 id="homeResultTitle">分析结果</h2>
+                <span id="homeResultSignal">暂无信号</span>
+              </div>
+              <div class="quote-price">
+                <strong id="homeQuotePrice">--</strong>
+                <span id="homeQuoteChange">--</span>
+              </div>
+              <div id="homeQuoteStats" class="quote-stats"></div>
             </div>
-            <div class="home-result-body">
-              <div id="homeResultAdvice" class="advice-box"></div>
-              <div id="homeResultStats" class="metric-list"></div>
+            <div class="quote-strip">
+              <span id="homeMainForce">主力推断：--</span>
+              <span id="homePolicySummary">政策/新闻：--</span>
+            </div>
+            <div class="market-tabs">
+              <button class="market-tab active" data-home-chart="minute">分时</button>
+              <button class="market-tab" data-home-chart="daily">日K</button>
+              <button class="market-tab" data-home-chart="weekly">周K</button>
+              <button class="market-tab" data-home-chart="monthly">月K</button>
+              <button class="market-tab" data-home-chart="five">五日</button>
+              <button class="market-tab" data-home-chart="funds">资金</button>
+              <button class="market-tab" data-home-chart="chips">筹码</button>
+              <button class="market-tab" data-home-chart="news">资讯</button>
+              <button class="market-tab" data-home-chart="strategy">AI策略</button>
+            </div>
+            <div class="terminal-grid">
+              <div class="terminal-chart-wrap">
+                <div id="homeMarketChart" class="terminal-chart"></div>
+                <div id="homeInfoPanel" class="terminal-info-panel"></div>
+              </div>
+              <aside class="terminal-side">
+                <div class="side-title">五档 / 盘口</div>
+                <div id="homeOrderBook" class="order-book"></div>
+              </aside>
             </div>
           </section>
           <div class="metrics-grid">
@@ -340,6 +368,6 @@
         <div id="toast" class="toast" role="status"></div>
       </main>
     </div>
-    <script src="/static/app.js?v=20260525-market1"></script>
+    <script src="/static/app.js?v=20260526-terminal1"></script>
   </body>
 </html>

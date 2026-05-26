@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import date, timedelta
 from typing import Any
 
@@ -61,6 +62,7 @@ def analyze_symbol(
     daily_chart = chart_payload(history)
     weekly_chart = chart_payload(resample_ohlcv(history, "W-FRI"))
     monthly_chart = chart_payload(resample_ohlcv(history, "ME"))
+    intraday = fetch_intraday(symbol, asset_type, history)
     backtest = (
         run_symbol_backtest(provider, item, settings, start_date, end_date)
         if run_backtest_enabled
@@ -87,6 +89,7 @@ def analyze_symbol(
             "weekly": weekly_chart,
             "monthly": monthly_chart,
         },
+        "intraday": intraday,
         "capital": public_info["capital"],
         "order_book": public_info["order_book"],
         "chips": public_info["chips"],
@@ -173,6 +176,120 @@ def fetch_public_market_info(symbol: str, asset_type: str, history: pd.DataFrame
         "chips": fetch_chip_profile(symbol, asset_type, history),
         "news": fetch_symbol_news(symbol),
     }
+
+
+def fetch_intraday(symbol: str, asset_type: str, history: pd.DataFrame) -> dict[str, Any]:
+    rows: list[dict[str, Any]] = []
+    error = ""
+    source = "东方财富1分钟分时"
+    try:
+        import akshare as ak
+
+        if asset_type == "etf":
+            raw = ak.fund_etf_hist_min_em(symbol=symbol, period="1", adjust="")
+        else:
+            raw = ak.stock_zh_a_hist_min_em(symbol=symbol, period="1", adjust="")
+        rows = normalize_intraday_records(raw)
+    except Exception as exc:
+        error = str(exc)[:220]
+
+    if not rows:
+        rows = estimate_intraday_from_daily(history)
+        source = "本地日K估算分时"
+
+    latest_date = rows[-1]["date"] if rows else ""
+    latest_rows = [row for row in rows if row["date"] == latest_date]
+    return {
+        "available": bool(rows) and source.startswith("东方财富"),
+        "source": source,
+        "error": error,
+        "latest": latest_rows[-260:],
+        "five_day": rows[-1300:],
+    }
+
+
+def normalize_intraday_records(df: pd.DataFrame) -> list[dict[str, Any]]:
+    if df is None or df.empty:
+        return []
+    rows: list[dict[str, Any]] = []
+    columns = list(df.columns)
+    for _, row in df.iterrows():
+        time_value = row[columns[0]]
+        dt = pd.to_datetime(time_value, errors="coerce")
+        if pd.isna(dt):
+            continue
+        # AkShare minute interfaces currently return: time, open, close, high, low, volume, amount, avg.
+        open_ = to_float(row[columns[1]]) if len(columns) > 1 else None
+        close = to_float(row[columns[2]]) if len(columns) > 2 else None
+        high = to_float(row[columns[3]]) if len(columns) > 3 else close
+        low = to_float(row[columns[4]]) if len(columns) > 4 else close
+        volume = to_float(row[columns[5]]) if len(columns) > 5 else 0
+        amount = to_float(row[columns[6]]) if len(columns) > 6 else 0
+        avg = to_float(row[columns[7]]) if len(columns) > 7 else close
+        rows.append(
+            {
+                "datetime": dt.strftime("%Y-%m-%d %H:%M"),
+                "date": dt.strftime("%Y-%m-%d"),
+                "time": dt.strftime("%H:%M"),
+                "open": safe_round(open_),
+                "close": safe_round(close),
+                "high": safe_round(high),
+                "low": safe_round(low),
+                "volume": safe_round(volume, 0),
+                "amount": safe_round(amount, 0),
+                "avg": safe_round(avg),
+            }
+        )
+    return rows
+
+
+def estimate_intraday_from_daily(history: pd.DataFrame) -> list[dict[str, Any]]:
+    if history.empty:
+        return []
+    trading_times = []
+    for hour, minute_start, minute_end in [(9, 30, 59), (10, 0, 59), (11, 0, 30), (13, 0, 59), (14, 0, 59), (15, 0, 0)]:
+        for minute in range(minute_start, minute_end + 1):
+            trading_times.append(f"{hour:02d}:{minute:02d}")
+    total = max(1, len(trading_times))
+    rows = []
+    for _, daily in history.tail(5).iterrows():
+        open_ = float(daily["open"])
+        close = float(daily["close"])
+        high = float(daily["high"])
+        low = float(daily["low"])
+        volume_total = float(daily.get("volume", 0) or 0)
+        amount_total = float(daily.get("amount", 0) or 0)
+        date_text = str(daily["date"])
+        cumulative_price = 0.0
+        for index, time_text in enumerate(trading_times):
+            t = index / max(1, total - 1)
+            trend = open_ + (close - open_) * t
+            midday_wave = math.sin(math.pi * t)
+            pulse = math.sin(2 * math.pi * t) * (high - low) * 0.08
+            price = trend + midday_wave * (high + low - open_ - close) * 0.12 + pulse
+            if index == 0:
+                price = open_
+            elif index == total - 1:
+                price = close
+            price = min(max(price, low), high)
+            cumulative_price += price
+            avg = cumulative_price / (index + 1)
+            volume_shape = 1.15 + 0.65 * abs(t - 0.5)
+            rows.append(
+                {
+                    "datetime": f"{date_text} {time_text}",
+                    "date": date_text,
+                    "time": time_text,
+                    "open": safe_round(price),
+                    "close": safe_round(price),
+                    "high": safe_round(price),
+                    "low": safe_round(price),
+                    "volume": safe_round(volume_total / total * volume_shape, 0),
+                    "amount": safe_round(amount_total / total * volume_shape, 0),
+                    "avg": safe_round(avg),
+                }
+            )
+    return rows
 
 
 def fetch_order_book(symbol: str, history: pd.DataFrame) -> dict[str, Any]:

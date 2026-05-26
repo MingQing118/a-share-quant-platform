@@ -306,6 +306,236 @@ h2 {
   grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);
 }
 
+.home-terminal {
+  margin-bottom: 14px;
+  background: #0b0d0f;
+  color: #d7dce1;
+  border: 1px solid #20262b;
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.home-terminal.hidden {
+  display: none;
+}
+
+.quote-head {
+  min-height: 126px;
+  padding: 18px 22px;
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(150px, 0.5fr) minmax(320px, 1fr);
+  gap: 18px;
+  align-items: center;
+  border-bottom: 1px solid #1d2227;
+}
+
+.quote-head h2 {
+  font-size: 24px;
+  color: #ffffff;
+  margin-bottom: 5px;
+}
+
+.quote-head span {
+  color: #9aa3aa;
+}
+
+.quote-price strong {
+  display: block;
+  font-size: 46px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-price span {
+  display: block;
+  margin-top: 7px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.quote-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+}
+
+.quote-stats div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: #aab2b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.quote-stats strong {
+  color: #eef2f5;
+}
+
+.quote-strip {
+  min-height: 42px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-bottom: 1px solid #1d2227;
+  background: #111416;
+  color: #c8ced3;
+}
+
+.market-tabs {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 18px;
+  border-bottom: 1px solid #20262b;
+  background: #0d1012;
+  overflow-x: auto;
+}
+
+.market-tab {
+  min-width: 58px;
+  border: 0;
+  background: transparent;
+  color: #a7adb3;
+  font-size: 16px;
+}
+
+.market-tab.active {
+  color: #ffffff;
+  font-weight: 800;
+  position: relative;
+}
+
+.market-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: 1px;
+  height: 3px;
+  border-radius: 999px;
+  background: #ff4d57;
+}
+
+.terminal-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 270px;
+  min-height: 620px;
+}
+
+.terminal-chart-wrap {
+  min-width: 0;
+  position: relative;
+  border-right: 1px solid #20262b;
+}
+
+.terminal-chart {
+  width: 100%;
+  height: 620px;
+}
+
+.terminal-info-panel {
+  display: none;
+  padding: 18px 22px;
+  min-height: 620px;
+  color: #d7dce1;
+}
+
+.terminal-info-panel.active {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.terminal-info-panel h3 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 20px;
+}
+
+.terminal-info-panel p,
+.terminal-info-panel li {
+  line-height: 1.7;
+  color: #c1c8ce;
+}
+
+.terminal-side {
+  min-width: 0;
+  background: #101315;
+}
+
+.side-title {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  color: #ff5a64;
+  border-bottom: 1px solid #20262b;
+  font-weight: 800;
+}
+
+.order-book {
+  padding: 8px 10px 14px;
+}
+
+.book-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-row span:first-child {
+  color: #a8b0b6;
+}
+
+.book-row .price {
+  font-weight: 800;
+}
+
+.book-row .amount {
+  text-align: right;
+  color: #d9dee2;
+}
+
+.terminal-table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+}
+
+.terminal-table th,
+.terminal-table td {
+  border-bottom: 1px solid #242a30;
+  padding: 9px 8px;
+  color: #d7dce1;
+}
+
+.terminal-table th {
+  background: #15191d;
+  color: #9fa7ae;
+}
+
+.terminal-news {
+  display: grid;
+  gap: 12px;
+}
+
+.terminal-news article {
+  padding-bottom: 12px;
+  border-bottom: 1px solid #242a30;
+}
+
+.terminal-news strong {
+  display: block;
+  color: #fff;
+  margin-bottom: 5px;
+}
+
 .holding-form {
   padding: 14px 16px;
   display: grid;
@@ -692,8 +922,22 @@ td {
   .home-search-row,
   .home-controls,
   .home-result-body,
+  .quote-head,
+  .terminal-grid,
   .holding-form {
     grid-template-columns: 1fr;
+  }
+
+  .terminal-chart-wrap {
+    border-right: 0;
+  }
+
+  .terminal-chart {
+    height: 560px;
+  }
+
+  .quote-price strong {
+    font-size: 38px;
   }
 
   .symbol-form {
