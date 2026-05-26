@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .analysis import analyze_symbol
+from .ai_clients import ai_status
+from .backtest import run_backtest
+from .config import DEFAULT_SETTINGS, DEFAULT_UNIVERSE
+from .data_provider import DataProvider
+from .database import (
+    init_db,
+    latest_backtest,
+    latest_signals,
+    list_backtests,
+    save_backtest,
+    save_signals,
+)
+from .scheduler import build_scheduler, scheduler_status
+from .strategy import rank_universe
+
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+provider = DataProvider()
+scheduler = None
+
+
+class BacktestRequest(BaseModel):
+    start_date: str | None = Field(default=None, description="YYYYMMDD 或 YYYY-MM-DD")
+    end_date: str | None = Field(default=None, description="YYYYMMDD 或 YYYY-MM-DD")
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class SettingsRequest(BaseModel):
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+def merged_settings(extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {**DEFAULT_SETTINGS, **(extra or {})}
+
+
+def update_data_job() -> None:
+    provider.update_default_universe(years=3, force=True)
+
+
+def run_signals_job() -> None:
+    histories = provider.load_cached_universe(DEFAULT_UNIVERSE)
+    ranked = rank_universe(DEFAULT_UNIVERSE, histories, DEFAULT_SETTINGS)
+    save_signals(ranked["signals"])
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global scheduler
+    init_db()
+    scheduler = build_scheduler(update_data_job, run_signals_job)
+    scheduler.start()
+    try:
+        yield
+    finally:
+        if scheduler and scheduler.running:
+            scheduler.shutdown(wait=False)
+
+
+app = FastAPI(
+    title="A 股量化交易辅助平台",
+    description="本地运行的 A 股/ETF 选股、择时、回测、盯盘和半自动交易平台。",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "akshare_available": provider.akshare_available,
+        "akshare_error": provider.akshare_error,
+        "scheduler": scheduler_status(scheduler),
+        "risk_notice": "平台用于研究和交易辅助，不保证盈利；实盘请人工确认并控制风险。",
+    }
+
+
+@app.get("/api/ai/status")
+def get_ai_status() -> dict[str, Any]:
+    return ai_status()
+
+
+@app.get("/api/universe")
+def universe() -> list[dict[str, Any]]:
+    return [item.__dict__ for item in DEFAULT_UNIVERSE]
+
+
+@app.get("/api/settings")
+def settings() -> dict[str, Any]:
+    return {
+        "settings": DEFAULT_SETTINGS,
+        "profile": {
+            "capital": 15_000,
+            "market": "沪深主板 + ETF",
+            "risk": "偏激进",
+            "max_drawdown": "15%",
+            "trade_mode": "半自动信号，人工下单",
+        },
+    }
+
+
+@app.post("/api/data/update")
+async def update_data() -> dict[str, Any]:
+    result = await asyncio.to_thread(provider.update_default_universe, 3, True)
+    return result
+
+
+@app.get("/api/data/snapshot")
+async def snapshot() -> dict[str, Any]:
+    rows = await asyncio.to_thread(provider.get_spot_snapshot, DEFAULT_UNIVERSE)
+    return {"rows": rows}
+
+
+@app.get("/api/symbol/{symbol}/analysis")
+async def symbol_analysis(symbol: str) -> dict[str, Any]:
+    try:
+        return await asyncio.to_thread(analyze_symbol, provider, symbol, DEFAULT_SETTINGS)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/signals/run")
+async def run_signals(request: SettingsRequest | None = None) -> dict[str, Any]:
+    req_settings = request.settings if request else {}
+    settings_payload = merged_settings(req_settings)
+    histories = await asyncio.to_thread(provider.load_cached_universe, DEFAULT_UNIVERSE)
+    ranked = await asyncio.to_thread(rank_universe, DEFAULT_UNIVERSE, histories, settings_payload)
+    save_signals(ranked["signals"])
+    return ranked
+
+
+@app.get("/api/signals/latest")
+def get_latest_signals() -> dict[str, Any]:
+    return {"signals": latest_signals()}
+
+
+@app.post("/api/backtest/run")
+async def run_backtest_api(request: BacktestRequest | None = None) -> dict[str, Any]:
+    request = request or BacktestRequest()
+    settings_payload = merged_settings(request.settings)
+    result = await asyncio.to_thread(
+        run_backtest,
+        provider,
+        DEFAULT_UNIVERSE,
+        settings_payload,
+        normalize_date(request.start_date),
+        normalize_date(request.end_date),
+    )
+    result["id"] = save_backtest(result)
+    return result
+
+
+@app.get("/api/backtests/latest")
+def get_latest_backtest() -> dict[str, Any]:
+    return {"backtest": latest_backtest()}
+
+
+@app.get("/api/backtests")
+def get_backtests() -> dict[str, Any]:
+    return {"items": list_backtests()}
+
+
+@app.get("/api/portfolio/plan")
+def portfolio_plan() -> dict[str, Any]:
+    signals = latest_signals()
+    buys = [row for row in signals if row.get("action") == "BUY" and row.get("affordable")]
+    max_positions = int(DEFAULT_SETTINGS["max_positions"])
+    cash_per_position = DEFAULT_SETTINGS["initial_cash"] * DEFAULT_SETTINGS["target_gross_exposure"] / max_positions
+    plan = []
+    for row in buys[:max_positions]:
+        price = float(row["price"] or 0)
+        shares = int(cash_per_position / price / 100) * 100 if price > 0 else 0
+        if shares <= 0:
+            continue
+        plan.append(
+            {
+                "symbol": row["symbol"],
+                "name": row["name"],
+                "asset_type": row["asset_type"],
+                "action": "BUY",
+                "price_ref": row["price"],
+                "shares": shares,
+                "estimated_cash": round(shares * price, 2),
+                "reason": row["reason"],
+            }
+        )
+    return {
+        "mode": "半自动：请在同花顺或券商客户端人工确认",
+        "cash_per_position": round(cash_per_position, 2),
+        "max_positions": max_positions,
+        "plan": plan,
+    }
+
+
+def normalize_date(value: str | None) -> str | None:
+    if not value:
+        return None
+    return value.replace("-", "")

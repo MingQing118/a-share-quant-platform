@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A 股量化交易辅助平台</title>
+    <link rel="stylesheet" href="/static/styles.css?v=20260525-market1" />
+    <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">A</div>
+          <div>
+            <strong>A 股量化</strong>
+            <span>本地半自动交易台</span>
+          </div>
+        </div>
+        <nav class="tabs" aria-label="主导航">
+          <button class="tab active" data-tab="dashboard"><i data-lucide="layout-dashboard"></i><span>仪表盘</span></button>
+          <button class="tab" data-tab="data"><i data-lucide="database"></i><span>数据</span></button>
+          <button class="tab" data-tab="symbol"><i data-lucide="candlestick-chart"></i><span>个股</span></button>
+          <button class="tab" data-tab="signals"><i data-lucide="radar"></i><span>信号</span></button>
+          <button class="tab" data-tab="backtest"><i data-lucide="line-chart"></i><span>回测</span></button>
+          <button class="tab" data-tab="portfolio"><i data-lucide="briefcase"></i><span>组合</span></button>
+          <button class="tab" data-tab="risk"><i data-lucide="shield-alert"></i><span>风控</span></button>
+        </nav>
+      </aside>
+
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h1>A 股量化交易辅助平台</h1>
+            <p id="healthText">正在检查本地服务...</p>
+          </div>
+          <div class="actions">
+            <button id="refreshBtn" class="icon-button" title="刷新"><i data-lucide="refresh-cw"></i></button>
+            <button id="updateDataBtn" class="primary"><i data-lucide="download-cloud"></i><span>更新数据</span></button>
+            <button id="runSignalsBtn"><i data-lucide="scan-line"></i><span>生成信号</span></button>
+            <button id="runBacktestBtn"><i data-lucide="activity"></i><span>运行回测</span></button>
+          </div>
+        </header>
+
+        <section id="dashboard" class="view active">
+          <div class="metrics-grid">
+            <div class="metric">
+              <span>默认本金</span>
+              <strong>15,000</strong>
+              <small>人民币</small>
+            </div>
+            <div class="metric">
+              <span>最大回撤阈值</span>
+              <strong>15%</strong>
+              <small>触发现金保护</small>
+            </div>
+            <div class="metric">
+              <span>交易模式</span>
+              <strong>半自动</strong>
+              <small>同花顺人工确认</small>
+            </div>
+            <div class="metric">
+              <span>策略目标</span>
+              <strong>成本覆盖+</strong>
+              <small>不承诺固定收益</small>
+            </div>
+          </div>
+          <div class="workspace-grid">
+            <section class="panel wide">
+              <div class="panel-head">
+                <h2>权益曲线</h2>
+                <span id="backtestSummary">暂无回测</span>
+              </div>
+              <div id="equityChart" class="chart"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>市场状态</h2>
+                <span id="marketState">等待信号</span>
+              </div>
+              <div id="marketReason" class="big-note">点击生成信号后显示择时判断。</div>
+            </section>
+          </div>
+        </section>
+
+        <section id="data" class="view">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>股票池</h2>
+              <span>沪深主板 + ETF</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>代码</th><th>名称</th><th>类型</th><th>最新价</th><th>涨跌幅</th><th>成交额</th></tr>
+                </thead>
+                <tbody id="snapshotRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section id="symbol" class="view">
+          <section class="panel symbol-search">
+            <div class="panel-head">
+              <h2>个股 / ETF 分析</h2>
+              <span>输入 6 位代码</span>
+            </div>
+            <div class="symbol-form">
+              <div class="search-box">
+                <i data-lucide="search"></i>
+                <input id="symbolInput" placeholder="例如 510300 / 600036 / 159995" maxlength="12" />
+              </div>
+              <button id="analyzeSymbolBtn" class="primary"><i data-lucide="candlestick-chart"></i><span>分析</span></button>
+            </div>
+          </section>
+          <div class="symbol-layout">
+            <section class="panel symbol-main">
+              <div class="panel-head">
+                <h2 id="symbolTitle">等待输入代码</h2>
+                <span id="symbolSignal">暂无信号</span>
+              </div>
+              <div class="period-tabs" aria-label="K线周期">
+                <button class="period-tab active" data-period="daily">日K</button>
+                <button class="period-tab" data-period="weekly">周K</button>
+                <button class="period-tab" data-period="monthly">月K</button>
+              </div>
+              <div id="klineChart" class="kline-chart"></div>
+            </section>
+            <section class="panel symbol-side">
+              <div class="panel-head">
+                <h2>策略建议</h2>
+                <span id="symbolAction">WAIT</span>
+              </div>
+              <div id="symbolAdvice" class="advice-box">输入代码后查看策略评分、回测结果和交易建议。</div>
+              <div id="symbolStats" class="metric-list"></div>
+            </section>
+          </div>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>该标的策略回测</h2>
+              <span id="symbolBacktestRange">暂无</span>
+            </div>
+            <div class="table-wrap compact">
+              <table>
+                <thead>
+                  <tr><th>日期</th><th>方向</th><th>价格</th><th>数量</th><th>金额</th><th>原因</th></tr>
+                </thead>
+                <tbody id="symbolTradeRows"></tbody>
+              </table>
+            </div>
+          </section>
+          <div class="market-info-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>盘口</h2>
+                <span id="orderBookSource">暂无</span>
+              </div>
+              <div class="table-wrap compact">
+                <table>
+                  <thead><tr><th>项目</th><th>数值</th></tr></thead>
+                  <tbody id="orderBookRows"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>资金流</h2>
+                <span id="capitalSummary">暂无</span>
+              </div>
+              <div class="table-wrap compact">
+                <table>
+                  <thead><tr><th>日期</th><th>主力净额</th><th>超大单</th><th>大单</th><th>涨跌幅</th></tr></thead>
+                  <tbody id="capitalRows"></tbody>
+                </table>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>筹码峰</h2>
+                <span id="chipSource">暂无</span>
+              </div>
+              <div id="chipChart" class="small-chart"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-head">
+                <h2>政策 / 新闻</h2>
+                <span id="newsSource">暂无</span>
+              </div>
+              <div id="newsRows" class="news-list"></div>
+            </section>
+          </div>
+        </section>
+
+        <section id="signals" class="view">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>今日信号</h2>
+              <span id="signalCount">暂无</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>动作</th><th>代码</th><th>名称</th><th>分数</th><th>价格</th><th>一手成本</th><th>理由</th></tr>
+                </thead>
+                <tbody id="signalRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section id="backtest" class="view">
+          <div class="workspace-grid">
+            <section class="panel">
+              <div class="panel-head">
+                <h2>回测指标</h2>
+                <span id="testRange">默认近两年</span>
+              </div>
+              <div id="backtestMetrics" class="metric-list"></div>
+            </section>
+            <section class="panel wide">
+              <div class="panel-head">
+                <h2>交易记录</h2>
+                <span id="tradeCount">暂无</span>
+              </div>
+              <div class="table-wrap compact">
+                <table>
+                  <thead>
+                    <tr><th>日期</th><th>方向</th><th>代码</th><th>名称</th><th>价格</th><th>数量</th><th>金额</th><th>原因</th></tr>
+                  </thead>
+                  <tbody id="tradeRows"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section id="portfolio" class="view">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>半自动交易计划</h2>
+              <span>人工确认后执行</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>动作</th><th>代码</th><th>名称</th><th>参考价</th><th>数量</th><th>预估金额</th><th>理由</th></tr>
+                </thead>
+                <tbody id="planRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section id="risk" class="view">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>风控参数</h2>
+              <span>首版默认</span>
+            </div>
+            <div class="risk-grid">
+              <div><span>单票仓位上限</span><strong>35%</strong></div>
+              <div><span>目标总仓位</span><strong>90%</strong></div>
+              <div><span>最大持仓数</span><strong>3</strong></div>
+              <div><span>调仓间隔</span><strong>5 交易日</strong></div>
+              <div><span>佣金</span><strong>万 2.5，最低 5 元</strong></div>
+              <div><span>股票卖出印花税</span><strong>0.05%</strong></div>
+              <div><span>滑点</span><strong>0.05%</strong></div>
+              <div><span>交易约束</span><strong>T+1 / 100 股 / 涨跌停近似</strong></div>
+            </div>
+          </section>
+        </section>
+
+        <div id="toast" class="toast" role="status"></div>
+      </main>
+    </div>
+    <script src="/static/app.js?v=20260525-market1"></script>
+  </body>
+</html>
