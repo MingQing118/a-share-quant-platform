@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from .analysis import analyze_symbol
 from .ai_clients import ai_status
 from .backtest import run_backtest
+from .broker import BrokerOrder, build_broker, preview_order
 from .config import DEFAULT_SETTINGS, DEFAULT_UNIVERSE
 from .data_provider import DataProvider
 from .database import (
@@ -40,6 +41,18 @@ class BacktestRequest(BaseModel):
 
 class SettingsRequest(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class BrokerOrderRequest(BaseModel):
+    symbol: str = Field(description="6 位股票或 ETF 代码")
+    side: str = Field(description="BUY 或 SELL")
+    quantity: int = Field(gt=0, description="委托数量")
+    price: float | None = Field(default=None, gt=0, description="限价")
+    price_type: str = Field(default="LIMIT", description="LIMIT 或 MARKET")
+    strategy: str = Field(default="manual")
+    remark: str = Field(default="")
+    dry_run: bool = Field(default=True, description="默认只生成指令，不实盘下单")
+    confirm_live: bool = Field(default=False, description="实盘下单二次确认")
 
 
 def merged_settings(extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -152,6 +165,55 @@ def settings() -> dict[str, Any]:
             "trade_mode": "半自动信号，人工下单",
         },
     }
+
+
+@app.get("/api/broker/status")
+def broker_status() -> dict[str, Any]:
+    broker = build_broker()
+    return broker.status()
+
+
+@app.post("/api/broker/order/preview")
+def broker_order_preview(request: BrokerOrderRequest) -> dict[str, Any]:
+    return preview_order(
+        BrokerOrder(
+            symbol=request.symbol,
+            side=request.side,
+            quantity=request.quantity,
+            price=request.price,
+            price_type=request.price_type,
+            strategy=request.strategy,
+            remark=request.remark,
+        )
+    )
+
+
+@app.post("/api/broker/order/submit")
+async def broker_order_submit(request: BrokerOrderRequest) -> dict[str, Any]:
+    order = BrokerOrder(
+        symbol=request.symbol,
+        side=request.side,
+        quantity=request.quantity,
+        price=request.price,
+        price_type=request.price_type,
+        strategy=request.strategy,
+        remark=request.remark,
+    )
+    preview = preview_order(order)
+    if not preview["ok"]:
+        raise HTTPException(status_code=400, detail=preview)
+    broker = build_broker()
+    if request.dry_run:
+        return {
+            "submitted": False,
+            "mode": "dry_run",
+            "message": "已完成订单校验；dry_run=true，未提交到券商。",
+            "preview": preview,
+            "broker": broker.status(),
+        }
+    if not request.confirm_live:
+        raise HTTPException(status_code=400, detail="实盘下单需要 confirm_live=true 进行二次确认")
+    return await asyncio.to_thread(broker.place_order, order)
 
 
 @app.post("/api/data/update")

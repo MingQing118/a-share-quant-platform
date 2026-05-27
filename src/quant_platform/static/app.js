@@ -2,6 +2,7 @@ const state = {
   health: null,
   signals: [],
   backtest: null,
+  broker: null,
   snapshot: [],
   symbolAnalysis: null,
   symbolPeriod: "daily",
@@ -95,7 +96,7 @@ function withBusy(selector, fn) {
 
 async function refreshAll() {
   loadHoldings();
-  await Promise.allSettled([loadHealth(), loadSnapshot(), loadLatestSignals(), loadLatestBacktest(), loadHotRows()]);
+  await Promise.allSettled([loadHealth(), loadSnapshot(), loadLatestSignals(), loadLatestBacktest(), loadHotRows(), loadBrokerStatus()]);
   await loadPlan();
   renderHoldings();
 }
@@ -168,6 +169,12 @@ async function loadHotRows() {
   const data = await api("/api/market/hot");
   state.hotRows = data.rows || [];
   renderHotRows();
+}
+
+async function loadBrokerStatus() {
+  const data = await api("/api/broker/status");
+  state.broker = data;
+  renderBrokerStatus();
 }
 
 async function analyzeSymbol() {
@@ -332,6 +339,22 @@ function renderPlan(plan) {
     <td>${fmtMoney(row.estimated_cash)}</td>
     <td>${row.reason}</td>
   </tr>`).join("") || emptyRow(7, "暂无买入计划，先生成今日信号");
+}
+
+function renderBrokerStatus() {
+  const broker = state.broker || {};
+  const statusText = $("#brokerStatusText");
+  const cards = $("#brokerStatusCards");
+  if (!statusText || !cards) return;
+  statusText.textContent = broker.mode || "未连接";
+  cards.innerHTML = [
+    ["适配器", broker.adapter || "manual"],
+    ["连接状态", broker.connected ? "已连接" : "未连接"],
+    ["实盘开关", broker.live_enabled ? "已开启" : "锁定"],
+    ["QMT包", broker.xtquant_available === undefined ? "不需要" : broker.xtquant_available ? "可用" : "未安装"],
+    ["账号配置", broker.account_id_set === undefined ? "手动模式" : broker.account_id_set ? "已配置" : "未配置"],
+    ["下单模式", broker.live_enabled ? "实盘需二次确认" : "只生成指令"],
+  ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
 }
 
 function renderHotRows() {
