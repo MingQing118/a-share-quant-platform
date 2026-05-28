@@ -173,6 +173,18 @@ def broker_status() -> dict[str, Any]:
     return broker.status()
 
 
+@app.get("/api/broker/realtime/{symbol}")
+async def broker_realtime(symbol: str) -> dict[str, Any]:
+    broker = build_broker()
+    return await asyncio.to_thread(broker.realtime_quote, symbol)
+
+
+@app.get("/api/broker/account")
+async def broker_account() -> dict[str, Any]:
+    broker = build_broker()
+    return await asyncio.to_thread(broker.account_snapshot)
+
+
 @app.post("/api/broker/order/preview")
 def broker_order_preview(request: BrokerOrderRequest) -> dict[str, Any]:
     return preview_order(

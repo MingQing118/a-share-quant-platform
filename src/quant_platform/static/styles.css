@@ -543,6 +543,99 @@ h2 {
   gap: 10px;
 }
 
+.broker-tools {
+  padding: 0 16px 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.broker-tool-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.broker-tool-row input {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: #ffffff;
+  color: var(--text);
+}
+
+.broker-result {
+  display: grid;
+  gap: 12px;
+}
+
+.broker-result:empty {
+  display: none;
+}
+
+.broker-result h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.notice-box {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+  color: var(--muted);
+  background: #f8fafc;
+}
+
+.broker-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.broker-metrics div {
+  min-height: 64px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px;
+  display: grid;
+  gap: 4px;
+}
+
+.broker-metrics span {
+  color: var(--muted);
+}
+
+.broker-book {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.broker-book > div {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.broker-book p {
+  margin: 8px 0 0;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.broker-book em {
+  color: var(--muted);
+  font-style: normal;
+  text-align: right;
+}
+
+.broker-position-table {
+  background: #ffffff;
+}
+
 .metric,
 .panel {
   background: var(--surface);
@@ -924,6 +1017,9 @@ td {
   .home-result-body,
   .quote-head,
   .terminal-grid,
+  .broker-tool-row,
+  .broker-metrics,
+  .broker-book,
   .holding-form {
     grid-template-columns: 1fr;
   }

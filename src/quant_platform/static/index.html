@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>A 股量化交易辅助平台</title>
-    <link rel="stylesheet" href="/static/styles.css?v=20260526-broker1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20260528-broker-realtime1" />
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
   </head>
@@ -351,6 +351,15 @@
               <span id="brokerStatusText">正在检查</span>
             </div>
             <div id="brokerStatusCards" class="risk-grid"></div>
+            <div class="broker-tools">
+              <div class="broker-tool-row">
+                <input id="brokerRealtimeSymbol" placeholder="券商行情代码，如 510300" maxlength="12" />
+                <button id="brokerRealtimeBtn" class="primary"><i data-lucide="radio"></i><span>读取券商行情</span></button>
+                <button id="brokerAccountBtn"><i data-lucide="wallet-cards"></i><span>读取账户/持仓</span></button>
+              </div>
+              <div id="brokerRealtimeResult" class="broker-result"></div>
+              <div id="brokerAccountResult" class="broker-result"></div>
+            </div>
           </section>
         </section>
 
@@ -376,6 +385,6 @@
         <div id="toast" class="toast" role="status"></div>
       </main>
     </div>
-    <script src="/static/app.js?v=20260526-broker1"></script>
+    <script src="/static/app.js?v=20260528-broker-realtime1"></script>
   </body>
 </html>

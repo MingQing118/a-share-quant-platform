@@ -48,6 +48,8 @@ function bindActions() {
   $("#runBacktestBtn").addEventListener("click", withBusy("#runBacktestBtn", runBacktest));
   $("#analyzeSymbolBtn").addEventListener("click", withBusy("#analyzeSymbolBtn", analyzeSymbol));
   $("#homeAnalyzeBtn").addEventListener("click", withBusy("#homeAnalyzeBtn", analyzeHomeSymbol));
+  $("#brokerRealtimeBtn")?.addEventListener("click", withBusy("#brokerRealtimeBtn", loadBrokerRealtime));
+  $("#brokerAccountBtn")?.addEventListener("click", withBusy("#brokerAccountBtn", loadBrokerAccount));
   $("#homeSymbolInput").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -175,6 +177,17 @@ async function loadBrokerStatus() {
   const data = await api("/api/broker/status");
   state.broker = data;
   renderBrokerStatus();
+}
+
+async function loadBrokerRealtime() {
+  const raw = $("#brokerRealtimeSymbol")?.value.trim() || $("#homeSymbolInput")?.value.trim() || "510300";
+  const data = await api(`/api/broker/realtime/${encodeURIComponent(raw)}`);
+  renderBrokerRealtime(data);
+}
+
+async function loadBrokerAccount() {
+  const data = await api("/api/broker/account");
+  renderBrokerAccount(data);
 }
 
 async function analyzeSymbol() {
@@ -355,6 +368,69 @@ function renderBrokerStatus() {
     ["账号配置", broker.account_id_set === undefined ? "手动模式" : broker.account_id_set ? "已配置" : "未配置"],
     ["下单模式", broker.live_enabled ? "实盘需二次确认" : "只生成指令"],
   ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
+}
+
+function renderBrokerRealtime(data) {
+  const target = $("#brokerRealtimeResult");
+  if (!target) return;
+  if (!data?.available) {
+    target.innerHTML = `<div class="notice-box">${data?.message || "券商行情未连接"}</div>`;
+    return;
+  }
+  const quote = data.quote || {};
+  target.innerHTML = `
+    <h3>券商实时行情 · ${data.symbol}</h3>
+    <div class="broker-metrics">
+      ${[
+        ["最新价", fmt(quote.last_price)],
+        ["今开", fmt(quote.open)],
+        ["最高", fmt(quote.high)],
+        ["最低", fmt(quote.low)],
+        ["昨收", fmt(quote.previous_close)],
+        ["成交量", fmtAmount(quote.volume)],
+        ["成交额", fmtAmount(quote.amount)],
+        ["时间", quote.time || "--"],
+      ].map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("")}
+    </div>
+    <div class="broker-book">
+      <div><strong>买盘</strong>${brokerLevels(quote.bid_price, quote.bid_volume, "买")}</div>
+      <div><strong>卖盘</strong>${brokerLevels(quote.ask_price, quote.ask_volume, "卖")}</div>
+    </div>
+  `;
+}
+
+function renderBrokerAccount(data) {
+  const target = $("#brokerAccountResult");
+  if (!target) return;
+  if (!data?.available) {
+    target.innerHTML = `<div class="notice-box">${data?.message || "券商账户未连接"}</div>`;
+    return;
+  }
+  const asset = data.asset || {};
+  const positions = data.positions || [];
+  target.innerHTML = `
+    <h3>券商账户快照</h3>
+    <div class="broker-metrics">
+      ${Object.entries(asset).slice(0, 8).map(([label, value]) => `<div><span>${label}</span><strong>${fmtReadable(value)}</strong></div>`).join("") || `<div><span>账户</span><strong>暂无资产字段</strong></div>`}
+    </div>
+    <table class="terminal-table broker-position-table">
+      <thead><tr><th>代码</th><th>名称</th><th>数量</th><th>可用</th><th>成本</th><th>市值/价格</th></tr></thead>
+      <tbody>${positions.slice(0, 20).map((row) => `<tr>
+        <td>${row.stock_code || row.code || row.symbol || "-"}</td>
+        <td>${row.stock_name || row.name || "-"}</td>
+        <td>${fmtReadable(row.volume ?? row.total_volume ?? row.m_nVolume)}</td>
+        <td>${fmtReadable(row.can_use_volume ?? row.available_volume ?? row.m_nCanUseVolume)}</td>
+        <td>${fmtReadable(row.open_price ?? row.cost_price ?? row.m_dOpenPrice)}</td>
+        <td>${fmtReadable(row.market_value ?? row.last_price ?? row.m_dMarketValue)}</td>
+      </tr>`).join("") || emptyRow(6, "券商未返回持仓")}</tbody>
+    </table>
+  `;
+}
+
+function brokerLevels(prices = [], volumes = [], prefix = "") {
+  return (prices || []).slice(0, 5).map((price, index) => `
+    <p><span>${prefix}${index + 1}</span><strong>${fmtReadable(price)}</strong><em>${fmtAmount((volumes || [])[index])}</em></p>
+  `).join("") || `<p><span>--</span><strong>暂无</strong><em>--</em></p>`;
 }
 
 function renderHotRows() {

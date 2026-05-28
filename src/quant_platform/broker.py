@@ -37,6 +37,12 @@ class BrokerAdapter:
     def status(self) -> dict[str, Any]:
         raise NotImplementedError
 
+    def realtime_quote(self, symbol: str) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def account_snapshot(self) -> dict[str, Any]:
+        raise NotImplementedError
+
     def place_order(self, order: BrokerOrder) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -48,9 +54,30 @@ class ManualBroker(BrokerAdapter):
         return {
             "adapter": self.name,
             "connected": False,
+            "configured": False,
             "live_enabled": False,
             "mode": "半自动：平台只生成订单，用户在券商客户端人工确认",
             "requirements": ["开通券商量化权限", "确认订单参数", "人工在同花顺/券商客户端下单"],
+        }
+
+    def realtime_quote(self, symbol: str) -> dict[str, Any]:
+        return {
+            "available": False,
+            "adapter": self.name,
+            "symbol": normalize_symbol(symbol),
+            "message": "当前为手动模式，未连接券商实时行情。",
+            "requirements": self.status()["requirements"],
+        }
+
+    def account_snapshot(self) -> dict[str, Any]:
+        return {
+            "available": False,
+            "adapter": self.name,
+            "message": "当前为手动模式，未连接券商账户。",
+            "asset": {},
+            "positions": [],
+            "orders": [],
+            "trades": [],
         }
 
     def place_order(self, order: BrokerOrder) -> dict[str, Any]:
@@ -76,6 +103,7 @@ class QmtBroker(BrokerAdapter):
 
     def status(self) -> dict[str, Any]:
         xtquant_available = self._xtquant_available()
+        xtdata_available = self._xtdata_available()
         ready = bool(self.path and self.account_id and xtquant_available)
         return {
             "adapter": self.name,
@@ -83,10 +111,11 @@ class QmtBroker(BrokerAdapter):
             "configured": ready,
             "live_enabled": self.live_enabled,
             "xtquant_available": xtquant_available,
+            "xtdata_available": xtdata_available,
             "qmt_user_path_set": bool(self.path),
             "account_id_set": bool(self.account_id),
             "account_type": self.account_type,
-            "mode": "QMT 实盘接口" if self.live_enabled else "QMT 已配置时仍默认锁定实盘下单",
+            "mode": "QMT 只读信息接口" if not self.live_enabled else "QMT 实盘接口已开启",
             "requirements": [
                 "安装并登录券商提供的 QMT / miniQMT 客户端",
                 "开通中信建投量化交易权限",
@@ -94,6 +123,86 @@ class QmtBroker(BrokerAdapter):
                 "配置 QMT_USER_PATH、QMT_ACCOUNT_ID、BROKER_ENABLE_LIVE",
             ],
         }
+
+    def realtime_quote(self, symbol: str) -> dict[str, Any]:
+        code = qmt_symbol(normalize_symbol(symbol))
+        try:
+            from xtquant import xtdata
+        except Exception as exc:
+            return {
+                "available": False,
+                "adapter": self.name,
+                "symbol": code,
+                "message": f"xtdata 不可用：{exc}",
+            }
+        try:
+            if self.path:
+                xtdata.data_dir = self.path
+            connect = getattr(xtdata, "connect", None)
+            if callable(connect):
+                connect()
+            raw = xtdata.get_full_tick([code])
+            tick = raw.get(code, {}) if isinstance(raw, dict) else {}
+            if not tick:
+                return {
+                    "available": False,
+                    "adapter": self.name,
+                    "symbol": code,
+                    "message": "QMT 未返回 tick。请确认 miniQMT 已启动、已登录，且该标的有行情权限。",
+                    "raw": safe_value(raw),
+                }
+            return {
+                "available": True,
+                "adapter": self.name,
+                "source": "QMT xtdata.get_full_tick",
+                "symbol": code,
+                "quote": normalize_tick(tick),
+                "raw": safe_value(tick),
+            }
+        except Exception as exc:
+            return {
+                "available": False,
+                "adapter": self.name,
+                "symbol": code,
+                "message": f"QMT 行情读取失败：{exc}",
+            }
+
+    def account_snapshot(self) -> dict[str, Any]:
+        if not self.path or not self.account_id:
+            return {
+                "available": False,
+                "adapter": self.name,
+                "message": "QMT_USER_PATH 或 QMT_ACCOUNT_ID 未配置。",
+                "asset": {},
+                "positions": [],
+                "orders": [],
+                "trades": [],
+            }
+        try:
+            trader, account = self._connect_trader()
+            asset = safe_query(trader, "query_stock_asset", account)
+            positions = safe_query(trader, "query_stock_positions", account) or []
+            orders = safe_query(trader, "query_stock_orders", account) or []
+            trades = safe_query(trader, "query_stock_trades", account) or []
+            return {
+                "available": True,
+                "adapter": self.name,
+                "source": "QMT XtQuantTrader",
+                "asset": object_to_dict(asset),
+                "positions": [object_to_dict(item) for item in ensure_list(positions)],
+                "orders": [object_to_dict(item) for item in ensure_list(orders)],
+                "trades": [object_to_dict(item) for item in ensure_list(trades)],
+            }
+        except Exception as exc:
+            return {
+                "available": False,
+                "adapter": self.name,
+                "message": f"QMT 账户读取失败：{exc}",
+                "asset": {},
+                "positions": [],
+                "orders": [],
+                "trades": [],
+            }
 
     def place_order(self, order: BrokerOrder) -> dict[str, Any]:
         normalized = order.normalized()
@@ -109,18 +218,10 @@ class QmtBroker(BrokerAdapter):
             raise RuntimeError("QMT_USER_PATH 或 QMT_ACCOUNT_ID 未配置")
         try:
             from xtquant import xtconstant
-            from xtquant.xttrader import XtQuantTrader
-            from xtquant.xttype import StockAccount
         except Exception as exc:
             raise RuntimeError(f"xtquant 不可用：{exc}") from exc
 
-        trader = XtQuantTrader(self.path, int(time.time()))
-        trader.start()
-        connect_result = trader.connect()
-        if connect_result != 0:
-            raise RuntimeError(f"QMT 连接失败，返回码：{connect_result}")
-        account = StockAccount(self.account_id, self.account_type)
-        trader.subscribe(account)
+        trader, account = self._connect_trader()
         order_type = xtconstant.STOCK_BUY if normalized.side == "BUY" else xtconstant.STOCK_SELL
         price_type = xtconstant.FIX_PRICE if normalized.price_type == "LIMIT" else xtconstant.LATEST_PRICE
         order_id = trader.order_stock(
@@ -141,10 +242,34 @@ class QmtBroker(BrokerAdapter):
             "qmt_symbol": qmt_symbol(normalized.symbol),
         }
 
+    def _connect_trader(self) -> tuple[Any, Any]:
+        try:
+            from xtquant.xttrader import XtQuantTrader
+            from xtquant.xttype import StockAccount
+        except Exception as exc:
+            raise RuntimeError(f"xtquant 交易模块不可用：{exc}") from exc
+        trader = XtQuantTrader(self.path, int(time.time()))
+        trader.start()
+        connect_result = trader.connect()
+        if connect_result != 0:
+            raise RuntimeError(f"QMT 连接失败，返回码：{connect_result}")
+        account = StockAccount(self.account_id, self.account_type)
+        trader.subscribe(account)
+        return trader, account
+
     @staticmethod
     def _xtquant_available() -> bool:
         try:
             import xtquant  # noqa: F401
+
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _xtdata_available() -> bool:
+        try:
+            from xtquant import xtdata  # noqa: F401
 
             return True
         except Exception:
@@ -182,6 +307,100 @@ def preview_order(order: BrokerOrder) -> dict[str, Any]:
     }
 
 
+def normalize_symbol(value: str) -> str:
+    symbol = "".join(ch for ch in str(value) if ch.isdigit())
+    return symbol[-6:].zfill(6)
+
+
 def qmt_symbol(symbol: str) -> str:
     exchange = "SH" if str(symbol).startswith(("5", "6", "9")) else "SZ"
     return f"{symbol}.{exchange}"
+
+
+def normalize_tick(tick: dict[str, Any]) -> dict[str, Any]:
+    bid_prices = pick_first(tick, ["bidPrice", "bid_price", "bidPrices"], [])
+    ask_prices = pick_first(tick, ["askPrice", "ask_price", "askPrices"], [])
+    bid_volumes = pick_first(tick, ["bidVol", "bidVolume", "bid_volumes"], [])
+    ask_volumes = pick_first(tick, ["askVol", "askVolume", "ask_volumes"], [])
+    return {
+        "last_price": pick_first(tick, ["lastPrice", "last_price", "price", "last"]),
+        "open": pick_first(tick, ["open", "openPrice"]),
+        "high": pick_first(tick, ["high", "highPrice"]),
+        "low": pick_first(tick, ["low", "lowPrice"]),
+        "previous_close": pick_first(tick, ["lastClose", "preClose", "pre_close"]),
+        "volume": pick_first(tick, ["volume", "vol"]),
+        "amount": pick_first(tick, ["amount", "turnover"]),
+        "time": pick_first(tick, ["time", "timetag", "datetime"]),
+        "bid_price": list_like(bid_prices)[:5],
+        "ask_price": list_like(ask_prices)[:5],
+        "bid_volume": list_like(bid_volumes)[:5],
+        "ask_volume": list_like(ask_volumes)[:5],
+    }
+
+
+def pick_first(row: dict[str, Any], keys: list[str], default: Any = None) -> Any:
+    for key in keys:
+        if key in row and row[key] not in (None, ""):
+            return row[key]
+    return default
+
+
+def list_like(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    try:
+        return list(value)
+    except TypeError:
+        return [value]
+
+
+def safe_query(target: Any, method_name: str, *args: Any) -> Any:
+    method = getattr(target, method_name, None)
+    if not callable(method):
+        return []
+    return method(*args)
+
+
+def ensure_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    return [value]
+
+
+def object_to_dict(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return {str(key): safe_value(item) for key, item in value.items()}
+    if hasattr(value, "__dict__"):
+        return {str(key): safe_value(item) for key, item in vars(value).items() if not key.startswith("_")}
+    result: dict[str, Any] = {}
+    for name in dir(value):
+        if name.startswith("_"):
+            continue
+        try:
+            item = getattr(value, name)
+        except Exception:
+            continue
+        if callable(item):
+            continue
+        result[name] = safe_value(item)
+    return result
+
+
+def safe_value(value: Any) -> Any:
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [safe_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): safe_value(item) for key, item in value.items()}
+    return str(value)
